@@ -27,7 +27,7 @@ uninstall:
 	@$(ROOT)/scripts/uninstall.sh
 
 launchagent: app
-	@$(ROOT)/scripts/install-launchagent.sh
+	@$(ROOT)/scripts/install-launchagent.sh "$${SMERSH_INSTALL_DIR:-/Applications}/Smersh.app"
 
 clean:
 	rm -rf "$(ROOT)/build" "$(ROOT)/dist"

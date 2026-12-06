@@ -32,7 +32,7 @@ static NSString *read_text(NSString *path) {
     if ([text hasPrefix:@"\uFEFF"]) {
         text = [text substringFromIndex:1];
     }
-    text = [text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    text = [text stringByTrimmingCharactersInSet:[NSCharacterSet newlineCharacterSet]];
     return text;
 }
 

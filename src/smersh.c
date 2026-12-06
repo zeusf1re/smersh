@@ -42,6 +42,7 @@ static double g_last_toggle = 0;
 static double g_record_started = 0;
 static pid_t g_rec_pid = -1;
 static bool g_rec_stopping = false;
+static double g_rec_stop_time = 0;
 static const char *g_stop_reason = "limit";
 static char g_wav_path[SMERSH_PATH_MAX];
 static pid_t g_tr_pid = -1;
@@ -203,6 +204,7 @@ static bool insert_text(const char *text) {
     if (!pasteboard_helper_path(helper, sizeof(helper))) {
         log_error("pasteboard helper not found (expected %s/Helpers/smersh-pb)",
                   g_cfg.contents_dir);
+        play_sound("Basso");
         notify("Не найден помощник вставки в бандле.");
         return false;
     }
@@ -228,6 +230,8 @@ static bool insert_text(const char *text) {
     tmp_file_path(path, sizeof(path), "paste.txt");
     if (!write_text_file(path, payload, len)) {
         log_error("cannot write paste payload to %s", path);
+        play_sound("Basso");
+        notify("Не удалось подготовить текст для вставки.");
         free(payload);
         return false;
     }
@@ -239,7 +243,7 @@ static bool insert_text(const char *text) {
     const char *argv[] = {helper, command, path, NULL};
 
     log_info("inserting text (%zu chars): %s (paste=%d, accessibility=%d)", len, command,
-             do_paste, trusted);
+             g_cfg.paste, trusted);
 
     int status = spawn_and_wait(helper, argv, 10);
     int code = -1;
@@ -251,6 +255,7 @@ static bool insert_text(const char *text) {
     if (code == 0) {
         log_info("insertion ok (%s)", command);
         if (!do_paste) {
+            play_sound("Glass");
             if (g_cfg.paste == 0) {
                 notify("Текст скопирован в буфер обмена (вставка отключена в конфиге).");
             } else {
@@ -262,11 +267,13 @@ static bool insert_text(const char *text) {
 
     if (code == 3) {
         log_warn("accessibility missing at paste time; text left on clipboard");
+        play_sound("Glass");
         notify("Текст в буфере обмена. Разрешите Smersh доступ к Accessibility и нажмите ⌘V.");
         return false;
     }
 
     log_error("insertion failed (helper exit %d)", code);
+    play_sound("Basso");
     notify("Не удалось вставить текст. Подробности в логе.");
     return false;
 }
@@ -375,6 +382,8 @@ static void finish_transcription(int status) {
     if (text == NULL || text[0] == '\0') {
         log_info("transcription finished in %.2f s: no speech", elapsed);
         free(text);
+        play_sound("Basso");
+        notify("Речь не распознана.");
         transcription_cleanup();
         g_state = STATE_IDLE;
         return;
@@ -445,6 +454,7 @@ static void start_recording(void) {
     g_record_started = CFAbsoluteTimeGetCurrent();
     g_rec_pid = pid;
     g_rec_stopping = false;
+    g_rec_stop_time = 0;
     g_stop_reason = "limit";
     g_state = STATE_RECORDING;
     log_info("recording started (helper pid %d)", (int)pid);
@@ -460,6 +470,7 @@ static void request_stop_recording(const char *reason) {
     }
     g_rec_stopping = true;
     g_stop_reason = reason;
+    g_rec_stop_time = CFAbsoluteTimeGetCurrent();
     log_info("stopping recorder (%s)", reason);
     kill(g_rec_pid, SIGUSR1);
     if (g_housekeeping_timer != NULL) {
@@ -471,6 +482,8 @@ static void finalize_recording(int status) {
     pid_t pid = g_rec_pid;
     g_rec_pid = -1;
     g_rec_stopping = false;
+    g_rec_stop_time = 0;
+    g_record_started = 0;
 
     const char *reason = g_stop_reason;
     double seconds = wav_seconds(g_wav_path);
@@ -568,6 +581,20 @@ static void housekeeping(CFRunLoopTimerRef timer, void *info) {
             kill(g_rec_pid, SIGTERM);
             g_rec_pid = -1;
             g_state = STATE_IDLE;
+        } else {
+            double now = CFAbsoluteTimeGetCurrent();
+            bool stuck_stop = g_rec_stopping && g_rec_stop_time > 0 &&
+                              now - g_rec_stop_time > 5.0;
+            bool stuck_max = !g_rec_stopping && g_record_started > 0 &&
+                             now - g_record_started > (double)g_cfg.max_seconds + 30.0;
+            if (stuck_stop || stuck_max) {
+                log_error("recorder did not finish (%s); killing",
+                          stuck_stop ? "stop timeout" : "max timeout");
+                kill(g_rec_pid, SIGKILL);
+                status = 0;
+                waitpid(g_rec_pid, &status, 0);
+                finalize_recording(status);
+            }
         }
     }
     if (g_tr_pid > 0) {
