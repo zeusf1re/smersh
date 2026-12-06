@@ -7,6 +7,7 @@
  */
 #include <CoreFoundation/CoreFoundation.h>
 #include <Carbon/Carbon.h>
+#include <ApplicationServices/ApplicationServices.h>
 
 #include <errno.h>
 #include <fcntl.h>
@@ -159,6 +160,117 @@ static void notify(const char *message) {
     spawn_detached("/usr/bin/osascript", argv);
 }
 
+static void open_accessibility_settings(void) {
+    const char *url =
+        "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
+    const char *argv[] = {"/usr/bin/open", url, NULL};
+    spawn_detached("/usr/bin/open", argv);
+}
+
+static void accessibility_check_at_startup(void) {
+    if (AXIsProcessTrusted()) {
+        log_info("accessibility: granted");
+        return;
+    }
+    log_warn("accessibility: NOT granted (paste will fall back to clipboard)");
+    if (getenv("SMERSH_NO_AX_PROMPT") != NULL) {
+        return;
+    }
+    CFStringRef keys[] = {kAXTrustedCheckOptionPrompt};
+    CFBooleanRef values[] = {kCFBooleanTrue};
+    CFDictionaryRef options = CFDictionaryCreate(
+        kCFAllocatorDefault, (const void **)keys, (const void **)values, 1,
+        &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    if (options != NULL) {
+        AXIsProcessTrustedWithOptions(options);
+        CFRelease(options);
+    }
+    open_accessibility_settings();
+}
+
+static bool pasteboard_helper_path(char *dst, size_t cap) {
+    const char *env = getenv("SMERSH_PB_HELPER");
+    if (env != NULL && env[0] != '\0') {
+        snprintf(dst, cap, "%s", env);
+        return file_exists(dst);
+    }
+    snprintf(dst, cap, "%s/Helpers/smersh-pb", g_cfg.contents_dir);
+    return file_exists(dst);
+}
+
+static bool insert_text(const char *text) {
+    char helper[SMERSH_PATH_MAX];
+    if (!pasteboard_helper_path(helper, sizeof(helper))) {
+        log_error("pasteboard helper not found (expected %s/Helpers/smersh-pb)",
+                  g_cfg.contents_dir);
+        notify("Не найден помощник вставки в бандле.");
+        return false;
+    }
+
+    /* Dictation usually continues a sentence: add one trailing space. */
+    size_t len = strlen(text);
+    bool need_space = (len > 0);
+    if (need_space) {
+        char last = text[len - 1];
+        need_space = (last != ' ' && last != '\n' && last != '\t');
+    }
+    char *payload = malloc(len + 2);
+    if (payload == NULL) {
+        return false;
+    }
+    memcpy(payload, text, len);
+    if (need_space) {
+        payload[len++] = ' ';
+    }
+    payload[len] = '\0';
+
+    char path[SMERSH_PATH_MAX];
+    tmp_file_path(path, sizeof(path), "paste.txt");
+    if (!write_text_file(path, payload, len)) {
+        log_error("cannot write paste payload to %s", path);
+        free(payload);
+        return false;
+    }
+    free(payload);
+
+    bool trusted = AXIsProcessTrusted();
+    bool do_paste = (g_cfg.paste != 0 && trusted);
+    const char *command = do_paste ? "paste" : "copy";
+    const char *argv[] = {helper, command, path, NULL};
+
+    log_info("inserting text (%zu chars): %s (paste=%d, accessibility=%d)", len, command,
+             do_paste, trusted);
+
+    int status = spawn_and_wait(helper, argv, 10);
+    int code = -1;
+    if (status >= 0 && WIFEXITED(status)) {
+        code = WEXITSTATUS(status);
+    }
+    unlink(path);
+
+    if (code == 0) {
+        log_info("insertion ok (%s)", command);
+        if (!do_paste) {
+            if (g_cfg.paste == 0) {
+                notify("Текст скопирован в буфер обмена (вставка отключена в конфиге).");
+            } else {
+                notify("Текст в буфере обмена. Разрешите Smersh доступ к Accessibility и нажмите ⌘V.");
+            }
+        }
+        return true;
+    }
+
+    if (code == 3) {
+        log_warn("accessibility missing at paste time; text left on clipboard");
+        notify("Текст в буфере обмена. Разрешите Smersh доступ к Accessibility и нажмите ⌘V.");
+        return false;
+    }
+
+    log_error("insertion failed (helper exit %d)", code);
+    notify("Не удалось вставить текст. Подробности в логе.");
+    return false;
+}
+
 static void transcription_cleanup(void) {
     if (g_tr_out_path[0] != '\0') {
         unlink(g_tr_out_path);
@@ -278,7 +390,7 @@ static void finish_transcription(int status) {
         write_text_file(path, text, strlen(text));
     }
 
-    /* Pasting is wired in the next milestone. */
+    insert_text(text);
     free(text);
     transcription_cleanup();
     g_state = STATE_IDLE;
@@ -493,6 +605,8 @@ int main(void) {
     if (g_cfg.model[0] == '\0') {
         log_warn("model not found; recognition will fail until the model is installed");
     }
+
+    accessibility_check_at_startup();
 
     struct sigaction sa;
     memset(&sa, 0, sizeof(sa));
