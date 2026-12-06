@@ -1,0 +1,12 @@
+.DS_Store
+build/
+dist/
+.build/
+*.o
+*.dSYM/
+vendor/
+*.wav
+*.log
+
+# Модель не коммитим (547 МБ)
+*.bin
