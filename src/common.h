@@ -56,5 +56,6 @@ void kill_all_children(void);
 /* Misc. */
 void trim_in_place(char *s);
 void collapse_whitespace(char *s);
+char *clean_transcript(char *raw);
 
 #endif

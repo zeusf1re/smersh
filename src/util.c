@@ -14,6 +14,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
+#include <ctype.h>
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/wait.h>
@@ -251,6 +253,76 @@ void collapse_whitespace(char *s) {
         *w++ = (char)c;
     }
     *w = '\0';
+}
+
+static bool transcript_is_noise(const char *s) {
+    /* No letters or digits at all: punctuation, music notes, brackets. */
+    bool has_alnum = false;
+    for (const unsigned char *p = (const unsigned char *)s; *p != '\0'; p++) {
+        if (isalnum(*p) || *p >= 0x80) {
+            has_alnum = true;
+            break;
+        }
+    }
+    if (!has_alnum) {
+        return true;
+    }
+
+    static const char *known[] = {
+        "[BLANK_AUDIO]",
+        "[blank_audio]",
+        "(music)",
+        "(Music)",
+        "[Music]",
+        "[MUSIC]",
+        "[Музыка]",
+        "[музыка]",
+        "[аплодисменты]",
+        "[Аплодисменты]",
+        "Продолжение следует...",
+        "Продолжение следует",
+        "Субтитры создавал DimaTorzok",
+        "Субтитры делал DimaTorzok",
+        "Субтитры создал DimaTorzok",
+        "Субтитры создавал DimaTorzok.",
+        "Редактор субтитров А.Синецкая",
+        "Корректор А.Синецкая",
+        "Спасибо за просмотр!",
+        "Спасибо за просмотр",
+        "Подписывайтесь на канал",
+        "Amara.org",
+        "www.amara.org",
+    };
+    for (size_t i = 0; i < sizeof(known) / sizeof(known[0]); i++) {
+        if (strcasecmp(s, known[i]) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+char *clean_transcript(char *raw) {
+    if (raw == NULL) {
+        return NULL;
+    }
+    /* Strip UTF-8 BOM. */
+    char *start = raw;
+    if ((unsigned char)start[0] == 0xEF && (unsigned char)start[1] == 0xBB &&
+        (unsigned char)start[2] == 0xBF) {
+        start += 3;
+    }
+    trim_in_place(start);
+    collapse_whitespace(start);
+    trim_in_place(start);
+    if (start[0] == '\0' || transcript_is_noise(start)) {
+        return strdup("");
+    }
+    /* Strip a leading/trailing unmatched bracket marker such as [BLANK_AUDIO]. */
+    size_t len = strlen(start);
+    if (len >= 2 && start[0] == '[' && start[len - 1] == ']') {
+        return strdup("");
+    }
+    return strdup(start);
 }
 
 static void config_set_int(const char *value, int *dst) {

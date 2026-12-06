@@ -43,6 +43,10 @@ static pid_t g_rec_pid = -1;
 static bool g_rec_stopping = false;
 static const char *g_stop_reason = "limit";
 static char g_wav_path[SMERSH_PATH_MAX];
+static pid_t g_tr_pid = -1;
+static double g_tr_started = 0;
+static char g_tr_out_path[SMERSH_PATH_MAX];
+static char g_tr_err_path[SMERSH_PATH_MAX];
 
 static OSStatus hotkey_handler(EventHandlerCallRef next, EventRef event, void *user_data) {
     (void)next;
@@ -121,6 +125,163 @@ static double wav_seconds(const char *path) {
         return 0.0;
     }
     return (double)(st.st_size - 44) / (SMERSH_SAMPLE_RATE * 2.0);
+}
+
+static void tmp_file_path(char *dst, size_t cap, const char *suffix) {
+    const char *tmp = getenv("TMPDIR");
+    if (tmp == NULL || tmp[0] == '\0') {
+        tmp = "/tmp";
+    }
+    size_t n = strlen(tmp);
+    snprintf(dst, cap, "%s%ssmersh-%d-%s", tmp, (n > 0 && tmp[n - 1] == '/') ? "" : "/",
+             (int)getpid(), suffix);
+}
+
+static void notify(const char *message) {
+    char safe[512];
+    size_t j = 0;
+    for (size_t i = 0; message[i] != '\0' && j + 1 < sizeof(safe); i++) {
+        char c = message[i];
+        if (c == '"') {
+            c = '\'';
+        } else if (c == '\n' || c == '\r' || c == '\t') {
+            c = ' ';
+        } else if (c == '\\') {
+            c = '/';
+        }
+        safe[j++] = c;
+    }
+    safe[j] = '\0';
+
+    char script[768];
+    snprintf(script, sizeof(script), "display notification \"%s\" with title \"Smersh\"", safe);
+    const char *argv[] = {"/usr/bin/osascript", "-e", script, NULL};
+    spawn_detached("/usr/bin/osascript", argv);
+}
+
+static void transcription_cleanup(void) {
+    if (g_tr_out_path[0] != '\0') {
+        unlink(g_tr_out_path);
+        g_tr_out_path[0] = '\0';
+    }
+    if (g_tr_err_path[0] != '\0') {
+        unlink(g_tr_err_path);
+        g_tr_err_path[0] = '\0';
+    }
+    if (g_wav_path[0] != '\0') {
+        if (getenv("SMERSH_KEEP_WAV") != NULL) {
+            log_info("keeping recording at %s", g_wav_path);
+        } else {
+            unlink(g_wav_path);
+        }
+        g_wav_path[0] = '\0';
+    }
+}
+
+static bool start_transcription(void) {
+    if (g_cfg.whisper[0] == '\0' || !file_exists(g_cfg.whisper)) {
+        log_error("whisper-cli not found");
+        notify("Не найден whisper-cli в бандле.");
+        return false;
+    }
+    if (g_cfg.model[0] == '\0' || !file_exists(g_cfg.model)) {
+        log_error("model not found");
+        notify("Не найдена модель whisper в бандле.");
+        return false;
+    }
+    if (g_wav_path[0] == '\0') {
+        log_error("transcription requested without a recording");
+        return false;
+    }
+
+    tmp_file_path(g_tr_out_path, sizeof(g_tr_out_path), "out.txt");
+    tmp_file_path(g_tr_err_path, sizeof(g_tr_err_path), "err.txt");
+
+    char threads[16];
+    snprintf(threads, sizeof(threads), "%d", g_cfg.threads);
+    const char *argv[] = {
+        g_cfg.whisper, "-m", g_cfg.model, "-f", g_wav_path,
+        "-l", g_cfg.lang, "-t", threads, "-nt", "-np", "-sns", NULL,
+    };
+
+    posix_spawn_file_actions_t actions;
+    posix_spawn_file_actions_init(&actions);
+    posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
+    posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, g_tr_out_path,
+                                     O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, g_tr_err_path,
+                                     O_WRONLY | O_CREAT | O_TRUNC, 0600);
+
+    pid_t pid = 0;
+    int rc = posix_spawn(&pid, g_cfg.whisper, &actions, NULL, (char *const *)argv, environ);
+    posix_spawn_file_actions_destroy(&actions);
+    if (rc != 0) {
+        log_error("cannot start whisper-cli: %s", strerror(rc));
+        notify("Не удалось запустить распознавание.");
+        transcription_cleanup();
+        return false;
+    }
+
+    g_tr_pid = pid;
+    g_tr_started = CFAbsoluteTimeGetCurrent();
+    g_state = STATE_TRANSCRIBING;
+    log_info("transcribing %s (lang=%s, pid %d)", g_wav_path, g_cfg.lang, (int)pid);
+    return true;
+}
+
+static void finish_transcription(int status) {
+    pid_t pid = g_tr_pid;
+    g_tr_pid = -1;
+    double elapsed = CFAbsoluteTimeGetCurrent() - g_tr_started;
+    bool ok = WIFEXITED(status) && WEXITSTATUS(status) == 0;
+    int code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+
+    if (!ok) {
+        char *err = read_text_file(g_tr_err_path, NULL);
+        if (err != NULL) {
+            trim_in_place(err);
+            size_t n = strlen(err);
+            if (n > 600) {
+                memmove(err, err + (n - 600), 600);
+                err[600] = '\0';
+            }
+            log_error("whisper failed (pid %d, code %d, %.2f s): %s", (int)pid, code, elapsed, err);
+            free(err);
+        } else {
+            log_error("whisper failed (pid %d, code %d, %.2f s)", (int)pid, code, elapsed);
+        }
+        play_sound("Basso");
+        notify("Не удалось распознать речь. Подробности в логе.");
+        transcription_cleanup();
+        g_state = STATE_IDLE;
+        return;
+    }
+
+    char *raw = read_text_file(g_tr_out_path, NULL);
+    char *text = clean_transcript(raw);
+    free(raw);
+    if (text == NULL || text[0] == '\0') {
+        log_info("transcription finished in %.2f s: no speech", elapsed);
+        free(text);
+        transcription_cleanup();
+        g_state = STATE_IDLE;
+        return;
+    }
+
+    log_info("transcription finished in %.2f s: %zu chars", elapsed, strlen(text));
+    if (getenv("SMERSH_LOG_TEXT") != NULL) {
+        log_info("transcript: %s", text);
+    }
+    if (getenv("SMERSH_DEBUG_TEXT") != NULL) {
+        char path[SMERSH_PATH_MAX];
+        tmp_file_path(path, sizeof(path), "last.txt");
+        write_text_file(path, text, strlen(text));
+    }
+
+    /* Pasting is wired in the next milestone. */
+    free(text);
+    transcription_cleanup();
+    g_state = STATE_IDLE;
 }
 
 static pid_t spawn_recorder(const char *helper, const char *path) {
@@ -213,6 +374,7 @@ static void finalize_recording(int status) {
         log_error("capture failed (%s); microphone permission?",
                   code == 3 ? "exit 3" : (code >= 0 ? "non-zero exit" : "signal"));
         play_sound("Basso");
+        notify("Не удалось записать звук. Проверьте доступ к микрофону.");
         if (g_wav_path[0] != '\0') {
             unlink(g_wav_path);
             g_wav_path[0] = '\0';
@@ -234,16 +396,9 @@ static void finalize_recording(int status) {
 
     play_sound("Pop");
     log_info("recording finished (%s): %.2f s", reason, seconds);
-    g_state = STATE_IDLE;
 
-    /* Recognition is wired in the next milestone. */
-    if (g_wav_path[0] != '\0') {
-        if (getenv("SMERSH_KEEP_WAV") != NULL) {
-            log_info("keeping recording at %s", g_wav_path);
-        } else {
-            unlink(g_wav_path);
-        }
-        g_wav_path[0] = '\0';
+    if (!start_transcription()) {
+        g_state = STATE_IDLE;
     }
 }
 
@@ -303,6 +458,23 @@ static void housekeeping(CFRunLoopTimerRef timer, void *info) {
             g_state = STATE_IDLE;
         }
     }
+    if (g_tr_pid > 0) {
+        int status = 0;
+        pid_t r = waitpid(g_tr_pid, &status, WNOHANG);
+        if (r == g_tr_pid) {
+            finish_transcription(status);
+        } else if (r < 0 && errno != EINTR) {
+            log_warn("waitpid(whisper) failed: %s", strerror(errno));
+            g_tr_pid = -1;
+            g_state = STATE_IDLE;
+        } else if (CFAbsoluteTimeGetCurrent() - g_tr_started > 120.0) {
+            log_error("transcription timed out, killing whisper");
+            kill(g_tr_pid, SIGKILL);
+            status = 0;
+            waitpid(g_tr_pid, &status, 0);
+            finish_transcription(status);
+        }
+    }
     reap_children();
 }
 
@@ -356,6 +528,13 @@ int main(void) {
             unlink(g_wav_path);
         }
     }
+    if (g_tr_pid > 0) {
+        kill(g_tr_pid, SIGTERM);
+        int status = 0;
+        waitpid(g_tr_pid, &status, 0);
+        g_tr_pid = -1;
+    }
+    transcription_cleanup();
     kill_all_children();
     if (g_housekeeping_timer != NULL) {
         CFRelease(g_housekeeping_timer);
