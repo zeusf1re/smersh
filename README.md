@@ -18,7 +18,7 @@ Python, Raycast и интернет на машине пользователя �
   прежнего содержимого буфера через 300 мс.
 - Без UI: ни окон, ни меню-бара, ни настроек. Только звуки и уведомления об ошибках.
 - Резидентный процесс без AppKit/Foundation. Тяжёлая работа — в дочерних процессах,
-  поэтому RSS в простое ≈ 9.3 МБ (лимит ТЗ — 10 МБ).
+  поэтому RSS в простое ≈ 9.2 МБ (лимит ТЗ — 10 МБ).
 
 ## Требования
 
@@ -254,7 +254,7 @@ Makefile
 
 ```
 Smersh.app/Contents/
-  MacOS/smersh                 # ~9.3 МБ RSS в простое, без AppKit
+  MacOS/smersh                 # ~9.2 МБ RSS в простое, только CF + Carbon
   Helpers/smersh-rec           # AudioToolbox, живёт только во время записи
   Helpers/smersh-pb            # AppKit, живёт только во время вставки
   Helpers/whisper-cli          # распознавание по требованию
@@ -262,7 +262,8 @@ Smersh.app/Contents/
   Resources/models/*.bin       # 547 МБ
 ```
 
-Главный процесс не линкует AppKit/AVFoundation и не грузит AudioToolbox.
+Главный процесс не линкует AppKit/AVFoundation и не грузит AudioToolbox;
+ApplicationServices (Accessibility/CGEvent) тоже живёт только в `smersh-pb`.
 Запись, распознавание и работа с pasteboard — короткоживущие дочерние процессы,
 их память не входит в RSS резидентного процесса. Поэтому лимит 10 МБ
 соблюдается и после нескольких диктовок.

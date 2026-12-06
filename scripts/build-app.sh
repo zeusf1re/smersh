@@ -23,7 +23,7 @@ echo "build: compiling smersh"
 $CC $CFLAGS \
     "$ROOT/src/smersh.c" "$ROOT/src/util.c" \
     -o "$BUILD/smersh" \
-    -framework CoreFoundation -framework Carbon -framework ApplicationServices
+    -framework CoreFoundation -framework Carbon
 
 echo "build: compiling recording helper"
 # shellcheck disable=SC2086

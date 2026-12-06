@@ -7,7 +7,6 @@
  */
 #include <CoreFoundation/CoreFoundation.h>
 #include <Carbon/Carbon.h>
-#include <ApplicationServices/ApplicationServices.h>
 
 #include <errno.h>
 #include <fcntl.h>
@@ -168,25 +167,25 @@ static void open_accessibility_settings(void) {
     spawn_detached("/usr/bin/open", argv);
 }
 
+static bool pasteboard_helper_path(char *dst, size_t cap);
+
 static void accessibility_check_at_startup(void) {
-    if (AXIsProcessTrusted()) {
+    char helper[SMERSH_PATH_MAX];
+    if (!pasteboard_helper_path(helper, sizeof(helper))) {
+        log_warn("pasteboard helper not found; cannot check Accessibility");
+        return;
+    }
+    const char *argv[] = {helper, "ax", NULL};
+    int status = spawn_and_wait(helper, argv, 10);
+    int code = (status >= 0 && WIFEXITED(status)) ? WEXITSTATUS(status) : -1;
+    if (code == 0) {
         log_info("accessibility: granted");
         return;
     }
     log_warn("accessibility: NOT granted (paste will fall back to clipboard)");
-    if (getenv("SMERSH_NO_AX_PROMPT") != NULL) {
-        return;
+    if (getenv("SMERSH_NO_AX_PROMPT") == NULL) {
+        open_accessibility_settings();
     }
-    CFStringRef keys[] = {kAXTrustedCheckOptionPrompt};
-    CFBooleanRef values[] = {kCFBooleanTrue};
-    CFDictionaryRef options = CFDictionaryCreate(
-        kCFAllocatorDefault, (const void **)keys, (const void **)values, 1,
-        &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-    if (options != NULL) {
-        AXIsProcessTrustedWithOptions(options);
-        CFRelease(options);
-    }
-    open_accessibility_settings();
 }
 
 static bool pasteboard_helper_path(char *dst, size_t cap) {
@@ -237,13 +236,11 @@ static bool insert_text(const char *text) {
     }
     free(payload);
 
-    bool trusted = AXIsProcessTrusted();
-    bool do_paste = (g_cfg.paste != 0 && trusted);
+    bool do_paste = (g_cfg.paste != 0);
     const char *command = do_paste ? "paste" : "copy";
     const char *argv[] = {helper, command, path, NULL};
 
-    log_info("inserting text (%zu chars): %s (paste=%d, accessibility=%d)", len, command,
-             g_cfg.paste, trusted);
+    log_info("inserting text (%zu chars): %s (paste=%d)", len, command, g_cfg.paste);
 
     int status = spawn_and_wait(helper, argv, 10);
     int code = -1;

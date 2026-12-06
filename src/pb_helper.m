@@ -18,6 +18,7 @@
 #import <Cocoa/Cocoa.h>
 #import <ApplicationServices/ApplicationServices.h>
 
+#include <stdlib.h>
 #include <unistd.h>
 
 static NSString *read_text(NSString *path) {
@@ -149,6 +150,24 @@ int main(int argc, char *argv[]) {
         if ([command isEqualToString:@"clear"]) {
             [[NSPasteboard generalPasteboard] clearContents];
             return 0;
+        }
+
+        if ([command isEqualToString:@"ax"]) {
+            if (AXIsProcessTrusted()) {
+                return 0;
+            }
+            if (getenv("SMERSH_NO_AX_PROMPT") == NULL) {
+                CFStringRef keys[] = {kAXTrustedCheckOptionPrompt};
+                CFBooleanRef values[] = {kCFBooleanTrue};
+                CFDictionaryRef options = CFDictionaryCreate(
+                    kCFAllocatorDefault, (const void **)keys, (const void **)values, 1,
+                    &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+                if (options != NULL) {
+                    AXIsProcessTrustedWithOptions(options);
+                    CFRelease(options);
+                }
+            }
+            return 3;
         }
 
         if (argc < 3) {
