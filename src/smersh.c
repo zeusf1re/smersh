@@ -529,7 +529,7 @@ static void finalize_recording(int status) {
 
 static void on_toggle(void) {
     double now = CFAbsoluteTimeGetCurrent();
-    if (now - g_last_toggle < 0.25) {
+    if (now - g_last_toggle < 0.08) {
         log_info("toggle debounced");
         return;
     }
