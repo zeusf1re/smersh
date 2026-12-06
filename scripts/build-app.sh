@@ -23,8 +23,14 @@ echo "build: compiling smersh"
 $CC $CFLAGS \
     "$ROOT/src/smersh.c" "$ROOT/src/util.c" \
     -o "$BUILD/smersh" \
-    -framework CoreFoundation -framework Carbon -framework AudioToolbox \
-    -framework ApplicationServices
+    -framework CoreFoundation -framework Carbon -framework ApplicationServices
+
+echo "build: compiling recording helper"
+# shellcheck disable=SC2086
+$CC $CFLAGS \
+    "$ROOT/src/rec_main.c" "$ROOT/src/audio.c" "$ROOT/src/util.c" \
+    -o "$BUILD/smersh-rec" \
+    -framework CoreFoundation -framework AudioToolbox
 
 echo "build: compiling pasteboard helper"
 # shellcheck disable=SC2086
@@ -40,6 +46,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Helpers" \
 
 cp "$ROOT/resources/Info.plist" "$APP/Contents/Info.plist"
 install -m 755 "$BUILD/smersh" "$APP/Contents/MacOS/smersh"
+install -m 755 "$BUILD/smersh-rec" "$APP/Contents/Helpers/smersh-rec"
 install -m 755 "$BUILD/smersh-pb" "$APP/Contents/Helpers/smersh-pb"
 
 if [ -x "$VENDOR/whisper-cli" ]; then
@@ -113,7 +120,8 @@ check_binary() {
         exit 1
     fi
 }
-for bin in "$APP/Contents/MacOS/smersh" "$APP/Contents/Helpers/smersh-pb" \
+for bin in "$APP/Contents/MacOS/smersh" "$APP/Contents/Helpers/smersh-rec" \
+           "$APP/Contents/Helpers/smersh-pb" \
            "$APP/Contents/Helpers/whisper-cli" "$APP/Contents/Frameworks/"*.dylib; do
     [ -f "$bin" ] && check_binary "$bin"
 done
@@ -124,7 +132,8 @@ done
 # ---------------------------------------------------------------------------
 echo "build: signing (ad-hoc)"
 for f in "$APP/Contents/Frameworks/"*.dylib "$APP/Contents/Helpers/whisper-cli" \
-         "$APP/Contents/Helpers/smersh-pb" "$APP/Contents/MacOS/smersh"; do
+         "$APP/Contents/Helpers/smersh-rec" "$APP/Contents/Helpers/smersh-pb" \
+         "$APP/Contents/MacOS/smersh"; do
     [ -f "$f" ] || continue
     codesign --force --sign - --timestamp=none "$f" >/dev/null 2>&1
 done

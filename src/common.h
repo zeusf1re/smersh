@@ -14,6 +14,9 @@
 
 #define SMERSH_VERSION "1.0.0"
 #define SMERSH_MODEL_NAME "ggml-large-v3-turbo-q5_0.bin"
+#define SMERSH_SAMPLE_RATE 16000
+#define SMERSH_CHANNELS 1
+#define SMERSH_BITS 16
 
 typedef struct {
     char lang[32];
