@@ -1,0 +1,135 @@
+#+TITLE: Smersh
+#+SUBTITLE: Local voice dictation for macOS
+#+OPTIONS: toc:nil
+
+Smersh is a local voice dictation app for macOS. Press =⌥⌘R=, speak, press
+=⌥⌘R= again. Recognition runs on-device with
+[[https://github.com/ggerganov/whisper.cpp][whisper.cpp]] — no cloud, accounts,
+or subscriptions.
+
+#+ATTR_HTML: :width 720
+[[file:docs/screenshot.png]]
+
+* Features
+- Menu bar app with a compact settings window; the Dock icon is shown only
+  while the window is open.
+- Global =⌥⌘R= hotkey.
+- 16 kHz mono 16-bit capture; configurable duration limit.
+- Bundled whisper.cpp and the =ggml-large-v3-turbo-q5_0= model (~547 MB).
+- Automatic paste through Cmd+V, or clipboard-only mode.
+- On-device only; no telemetry.
+
+* Requirements
+- macOS 27 or later on Apple Silicon.
+- Prebuilt app: no external dependencies.
+- Source build: Command Line Tools and the Homebrew packages =whisper-cpp=,
+  =ggml=, and =libomp=.
+
+* Installation
+** Prebuilt app
+1. Download =Smersh-1.1.0.dmg= from [[../../releases/latest][Releases]].
+2. Open the image and drag =Smersh.app= to =Applications=.
+3. Eject the image.
+4. If Gatekeeper rejects the ad-hoc signed build, right-click the app and
+   choose *Open*, or run:
+   #+begin_src sh
+   xattr -dr com.apple.quarantine /Applications/Smersh.app
+   #+end_src
+5. Grant Microphone access. Accessibility is only required for automatic
+   paste; on macOS 27 it is under *Privacy & Security → Device Control and
+   Data Access*.
+
+A plain-text version of these notes is available in
+[[file:INSTALL.txt][INSTALL.txt]].
+
+** From source
+#+begin_src sh
+brew install whisper-cpp ggml libomp
+make
+make install
+#+end_src
+
+=make= fetches the whisper binaries, copies or downloads the model, builds the
+app, and signs it ad-hoc. =make install= copies it to =/Applications= and
+installs a login agent. Useful flags:
+
+#+begin_src sh
+NO_LAUNCH_AGENT=1 make install
+NO_START=1 make install
+SMERSH_INSTALL_DIR=~/Applications make install
+#+end_src
+
+* Usage
+- =⌥⌘R= starts and stops recording. The menu bar provides the same command.
+- Automatic paste inserts the transcript into the frontmost app and restores
+  the previous clipboard. Clipboard-only mode leaves the text on the clipboard
+  for a manual =⌘V=.
+- Recordings shorter than 0.4 seconds are ignored. Recording stops
+  automatically at the configured limit.
+- The hotkey is ignored while a transcription is in progress.
+
+* Configuration
+The configuration file is =~/.config/smersh/config=:
+
+#+begin_src ini
+lang=ru
+max_seconds=120
+paste=0
+sounds=1
+threads=4
+#+end_src
+
+- =paste=0= keeps transcripts on the clipboard; =paste=1= enables automatic
+  paste.
+- =lang= accepts =ru=, =en=, or =auto=.
+- =max_seconds= is clamped to 1–600.
+
+The engine also honours =SMERSH_LANG=, =SMERSH_MODEL=, =SMERSH_WHISPER=, and
+=SMERSH_CONFIG=.
+
+* Autostart
+For the prebuilt app, add Smersh under *System Settings → General → Login
+Items*. A source installation with =make install= registers a LaunchAgent
+automatically; =NO_LAUNCH_AGENT=1 make install= skips it.
+
+* Status and logs
+- =~/.local/state/smersh/status.json= reports =idle=, =recording=,
+  =transcribing=, or =stopped=, together with the engine PID.
+- =~/.local/state/smersh/smersh.log= records startup, configuration,
+  timings, errors, and paths. Transcripts are not logged by default.
+
+* Troubleshooting
+- *No menu bar icon:* check that =Smersh= is running; launch
+  =/Applications/Smersh.app=.
+- *Hotkey does nothing:* verify that Smersh is running and that another app
+  has not claimed =⌥⌘R=. The settings window and log report hotkey conflicts.
+- *No microphone:* grant Microphone access under *Privacy & Security*.
+- *Text stays on the clipboard:* the app is in clipboard-only mode, or
+  Accessibility has not been granted.
+- *Permissions after a rebuild:* ad-hoc signatures change with every build, so
+  macOS may ask for Microphone or Accessibility again.
+
+* Uninstall
+#+begin_src sh
+make uninstall
+PURGE=1 make uninstall
+#+end_src
+
+The second form also removes the configuration and logs. For a manual install,
+remove =/Applications/Smersh.app= and the login item.
+
+* Development
+#+begin_src sh
+make          # build dist/Smersh.app
+make run      # open the app with its window
+make check    # automated checks
+make release  # DMG and ZIP release assets
+#+end_src
+
+=make check= validates the bundle, icon, signature, dependencies, model, and
+bundled whisper.
+
+* Notes
+Smersh requires macOS 27 and Apple Silicon. The app is ad-hoc signed and not
+notarized: Gatekeeper may require a right-click or the quarantine command
+above. The model is bundled, so the download is approximately 550 MB.

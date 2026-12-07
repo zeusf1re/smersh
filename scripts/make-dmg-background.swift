@@ -55,10 +55,10 @@ func drawCentered(_ text: String, y: CGFloat, font: NSFont, color: NSColor) {
                            height: size.height))
 }
 
-drawCentered("Установка Smersh", y: 350,
+drawCentered("Install Smersh", y: 350,
              font: NSFont.systemFont(ofSize: 25, weight: .semibold),
              color: NSColor(calibratedWhite: 0.96, alpha: 1))
-drawCentered("Перетащите приложение в папку Applications", y: 322,
+drawCentered("Drag Smersh to the Applications folder", y: 322,
              font: NSFont.systemFont(ofSize: 14, weight: .regular),
              color: NSColor(calibratedWhite: 0.72, alpha: 1))
 
@@ -79,7 +79,7 @@ head.close()
 NSColor(calibratedWhite: 1.0, alpha: 0.28).setFill()
 head.fill()
 
-drawCentered("⌥⌘R — начать или остановить диктовку", y: 28,
+drawCentered("⌥⌘R — start or stop dictation", y: 48,
              font: NSFont.systemFont(ofSize: 13, weight: .regular),
              color: NSColor(calibratedWhite: 0.62, alpha: 1))
 

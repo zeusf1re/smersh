@@ -1,86 +1,71 @@
-SMERSH — УСТАНОВКА НА MAC (для друга)
-=====================================
+SMERSH — INSTALLATION
+=====================
 
-Smersh — локальная голосовая диктовка. Нажали ⌥⌘R, сказали, нажали ещё раз —
-текст распознан. Всё работает на Mac, без облака и подписок.
+Smersh is a local voice dictation app for macOS. Press ⌥⌘R, speak, press ⌥⌘R
+again. Recognition runs on-device with whisper.cpp.
 
-Требования
-----------
-- macOS 27 или новее
-- Apple Silicon (M1/M2/M3/M4)
-- ~600 МБ свободного места
-- Ничего доустанавливать не нужно: Homebrew, Python и Xcode не требуются
+Requirements
+------------
+- macOS 27 or later
+- Apple Silicon (M1 or newer)
+- About 600 MB of disk space
+- No Homebrew, Python, or Xcode on the target machine
 
-Шаг 1. Скачать
---------------
-Зайдите в GitHub-репозиторий проекта -> раздел Releases.
-Рекомендуется:
+Download
+--------
+Open the Releases section of the repository and download:
 
     Smersh-1.1.0.dmg
 
-Можно скачать и Smersh-1.1.0.zip — разницы для работы нет.
-Рядом лежат файлы .sha256 для проверки.
+The .dmg is the recommended installer. Smersh-1.1.0.zip is also available.
+Both have .sha256 checksums next to them.
 
-DMG — это не .pkg, а обычный образ с окном установки. Пароль администратора
-не нужен.
-
-Шаг 2. Установить
------------------
-1. Откройте Smersh-1.1.0.dmg двойным кликом.
-2. В открывшемся окне перетащите Smersh.app на иконку Applications.
-   (Для ZIP: распакуйте и перетащите Smersh.app в Applications.)
-3. Извлеките DMG: ⌘E.
-4. Откройте Terminal и снимите quarantine:
+Install
+-------
+1. Open Smersh-1.1.0.dmg.
+2. Drag Smersh.app onto the Applications folder.
+3. Eject the disk image (⌘E).
+4. If Gatekeeper rejects the ad-hoc signed build, right-click Smersh.app and
+   choose Open, or run:
 
        xattr -dr com.apple.quarantine /Applications/Smersh.app
 
-   Либо: правый клик по Smersh.app -> Open.
-   Если macOS всё равно блокирует:
-   System Settings -> Privacy & Security -> Open Anyway.
+   You can also use System Settings → Privacy & Security → Open Anyway.
 
-Шаг 3. Запустить
-----------------
-Откройте Smersh.app. Появятся:
-- иконка # в меню-баре;
-- окно настроек.
-Иконка в Dock появляется только пока открыто окно; в фоне остаётся меню-бар.
+Permissions
+-----------
+- Microphone: required for recording. Grant it from the Smersh settings
+  window or System Settings → Privacy & Security → Microphone.
+- Accessibility: required only for automatic paste. On macOS 27 it is under
+  Privacy & Security → Device Control and Data Access. Without it, transcripts
+  stay on the clipboard for a manual ⌘V.
 
-Шаг 4. Разрешения
------------------
-В окне Smersh -> Разрешения:
-- Микрофон -> Запросить (или System Settings -> Privacy & Security ->
-  Microphone -> Smersh).
-- Accessibility — только если хотите автовставку. В macOS 27 это
-  Privacy & Security -> Device Control and Data Access -> Smersh.
-  Если не включать, текст будет оставаться в буфере — нажмёте ⌘V сами.
+Usage
+-----
+- ⌥⌘R starts recording; ⌥⌘R again stops and transcribes.
+- Choose automatic paste or clipboard-only under "Insertion" in the Smersh
+  settings window.
+- Recordings shorter than 0.4 seconds are ignored. Recording stops at the
+  configured limit.
+- The hotkey is ignored while transcription is running.
 
-Шаг 5. Пользоваться
--------------------
-В любом приложении (TextEdit, Telegram, Safari, терминал):
-1. Нажмите ⌥⌘R.
-2. Скажите фразу по-русски.
-3. Нажмите ⌥⌘R ещё раз.
-4. Текст вставится (режим «Автовставка») или останется в буфере
-   (режим «Только в буфер»). Режим переключается в окне Smersh -> Вставка.
+Autostart
+---------
+System Settings → General → Login Items → "+" → Applications/Smersh.app.
 
-Автозапуск (необязательно)
---------------------------
-System Settings -> General -> Login Items -> "+" -> Applications/Smersh.app.
-Тогда Smersh будет запускаться при входе и жить в меню-баре.
+Troubleshooting
+---------------
+- No menu bar icon: launch /Applications/Smersh.app.
+- Hotkey does not respond: check that Smersh is running and that another app
+  has not claimed ⌥⌘R.
+- No microphone: grant Microphone access and restart the app.
+- Text does not paste: clipboard-only mode is selected or Accessibility has
+  not been granted.
+- Logs: ~/.local/state/smersh/smersh.log
+- Status: ~/.local/state/smersh/status.json
 
-Если что-то не работает
-------------------------
-- Нет # в меню-баре: откройте Smersh.app из Applications.
-- Хоткей не реагирует: проверьте, что Smersh запущен; комбинацию могло
-  занять другое приложение.
-- Нет микрофона: разрешение в System Settings -> Privacy & Security ->
-  Microphone.
-- Текст только в буфере: это режим «Только в буфер» или не выдан
-  Accessibility. Переключите режим в окне Smersh.
-- Логи: ~/.local/state/smersh/smersh.log
-- Статус: ~/.local/state/smersh/status.json
+After rebuilding the app, macOS may ask for Microphone or Accessibility again:
+the ad-hoc signature changes on every build.
 
-Если после обновления/пересборки macOS снова спрашивает разрешения — это
-нормально для ad-hoc подписи: просто разрешите ещё раз.
-
-Сборка из исходников — в README.md. Для обычного использования она не нужна.
+Building from source is described in README.org. It is not required for normal
+use.
