@@ -21,6 +21,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.accessory)
         AppModel.shared.start()
         HotkeyManager.shared.start()
+        if AppModel.shared.runningFromDiskImage {
+            let alert = NSAlert()
+            alert.messageText = "Move Smersh to Applications"
+            alert.informativeText = "Smersh is running from a disk image. Drag it to Applications and eject the image for reliable operation."
+            alert.addButton(withTitle: "OK")
+            alert.runModal()
+        }
         if !ProcessInfo.processInfo.arguments.contains("--background") {
             AppModel.shared.showWindow()
         }
@@ -70,8 +77,16 @@ struct MenuContent: View {
             .disabled(model.isTranscribing)
         }
 
+        Toggle(isOn: Binding(
+            get: { model.config.paste != 0 },
+            set: { model.setInsertionMode($0) }
+        )) {
+            Text(model.config.paste != 0 ? "Автовставка" : "Только в буфер")
+        }
+
         Button("Открыть Smersh") { model.showWindow() }
         Button("Перезапустить движок") { model.restartEngine() }
+        Button("Скопировать диагностику") { model.copyDiagnostics() }
         Button("Открыть лог") { model.openLog() }
 
         Divider()

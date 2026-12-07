@@ -16,7 +16,7 @@ or subscriptions.
 - Global =⌥⌘R= hotkey.
 - 16 kHz mono 16-bit capture; configurable duration limit.
 - Bundled whisper.cpp and the =ggml-large-v3-turbo-q5_0= model (~547 MB).
-- Automatic paste through Cmd+V, or clipboard-only mode.
+- Automatic paste through Cmd+V or clipboard-only mode, switchable from the menu bar or settings window.
 - On-device only; no telemetry.
 
 * Requirements
@@ -27,7 +27,7 @@ or subscriptions.
 
 * Installation
 ** Prebuilt app
-1. Download =Smersh-1.1.0.dmg= from [[../../releases/latest][Releases]].
+1. Download =Smersh-1.1.1.dmg= from [[../../releases/latest][Releases]].
 2. Open the image and drag =Smersh.app= to =Applications=.
 3. Eject the image.
 4. If Gatekeeper rejects the ad-hoc signed build, right-click the app and

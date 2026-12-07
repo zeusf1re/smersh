@@ -20,6 +20,21 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
+            if model.runningFromDiskImage || model.hasQuarantine {
+                Section {
+                    if model.runningFromDiskImage {
+                        Label("Smersh запущен из DMG. Перетащите приложение в Applications.",
+                              systemImage: "exclamationmark.triangle")
+                            .foregroundStyle(.secondary)
+                    }
+                    if model.hasQuarantine {
+                        Text("У приложения есть атрибут quarantine. Выполните:\nxattr -dr com.apple.quarantine \(Bundle.main.bundleURL.path)")
+                            .font(.footnote)
+                            .textSelection(.enabled)
+                    }
+                }
+            }
+
             Section {
                 header
             }
@@ -94,6 +109,8 @@ struct SettingsView: View {
                     Button("Перезапустить") { model.restartEngine() }
                     Button("Открыть лог") { model.openLog() }
                 }
+                Button("Скопировать диагностику") { model.copyDiagnostics() }
+                    .controlSize(.small)
 
                 if let error = model.lastError {
                     Text(error)
@@ -124,6 +141,9 @@ struct SettingsView: View {
         .tint(.gray)
         .onChange(of: model.config) { _, _ in
             model.applyConfig()
+        }
+        .onAppear {
+            model.requestMicrophoneIfNeeded()
         }
         .frame(minWidth: 600, minHeight: 560)
     }

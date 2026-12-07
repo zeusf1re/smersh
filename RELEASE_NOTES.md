@@ -1,12 +1,22 @@
-# Smersh 1.1.0
+# Smersh 1.1.1
 
-The first GUI release: a menu bar app, a settings window, the `#` icon,
-automatic paste, and clipboard-only mode.
+Maintenance release with an insertion-mode toggle in the menu bar, a CPU
+fallback for transcription, and better diagnostics for installation problems.
+
+## Fixes and improvements
+
+- Added a menu bar toggle for automatic paste / clipboard-only mode.
+- If whisper fails on the default (Metal) backend, Smersh retries on CPU.
+- Added a **Copy diagnostics** action to the settings window and menu bar.
+- The app now warns when it is started from a disk image and when the bundle
+  still has a quarantine attribute.
+- The settings window requests microphone access when opened for the first time.
+- The DMG installer background is now in English.
 
 ## Installation
 
-1. Download `Smersh-1.1.0.dmg` from the assets below (recommended).
-   `Smersh-1.1.0.zip` is an alternative.
+1. Download `Smersh-1.1.1.dmg` from the assets below (recommended).
+   `Smersh-1.1.1.zip` is an alternative.
 2. Open the DMG, drag `Smersh.app` to Applications, and eject the image.
    For the ZIP, unzip it and move the app to Applications.
 3. If Gatekeeper blocks the ad-hoc signed build, right-click the app and
@@ -23,19 +33,8 @@ dependencies: whisper.cpp and the model are bundled in the app.
 
 See [INSTALL.txt](INSTALL.txt) for details.
 
-## Highlights
-
-- SwiftUI app with a menu bar item and a native settings window.
-- Dock icon only while the settings window is open.
-- Global ⌥⌘R hotkey implemented in the Cocoa app.
-- The engine runs in `smersh-daemon` and stays around 5 MB idle.
-- Graphite app icon with a white `#`; a template `#` in the menu bar.
-- Automatic paste or clipboard-only mode.
-- `make check` validates the bundle, model, whisper, icon, signature, and
-  engine memory.
-
 ## Verified
 
 - macOS 27.2.1 on Apple Silicon.
-- Microphone, whisper, clipboard, and automatic paste.
+- Microphone, whisper, clipboard, automatic paste, and the menu bar toggle.
 - `make check` passes.

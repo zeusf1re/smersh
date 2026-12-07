@@ -56,6 +56,21 @@ final class AppModel: ObservableObject {
     var daemonURL: URL {
         Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/smersh-daemon")
     }
+    var modelURL: URL {
+        Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/models/ggml-large-v3-turbo-q5_0.bin")
+    }
+    var whisperURL: URL {
+        Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/whisper-cli")
+    }
+
+    var runningFromDiskImage: Bool {
+        Bundle.main.bundleURL.path.hasPrefix("/Volumes/")
+    }
+
+    var hasQuarantine: Bool {
+        let path = Bundle.main.bundleURL.path
+        return path.withCString { getxattr($0, "com.apple.quarantine", nil, 0, 0, 0) > 0 }
+    }
 
     var daemonRunning: Bool {
         guard let pid = daemonPid else { return false }
@@ -367,5 +382,53 @@ final class AppModel: ObservableObject {
 
     func showWindow() {
         SmershWindowController.shared.show()
+    }
+
+    func setInsertionMode(_ automatic: Bool) {
+        config.paste = automatic ? 1 : 0
+        applyConfig()
+    }
+
+    func requestMicrophoneIfNeeded() {
+        if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
+            requestMicrophone()
+        }
+    }
+
+    func copyDiagnostics() {
+        var lines: [String] = []
+        lines.append("Smersh \(version)")
+        lines.append("macOS \(ProcessInfo.processInfo.operatingSystemVersionString)")
+        #if arch(arm64)
+        lines.append("Architecture: arm64")
+        #else
+        lines.append("Architecture: x86_64")
+        #endif
+        lines.append("App: \(Bundle.main.bundleURL.path)")
+        lines.append("Running from disk image: \(runningFromDiskImage)")
+        lines.append("Quarantine attribute: \(hasQuarantine)")
+        lines.append("Engine: \(daemonRunning ? "running (pid \(daemonPid ?? 0))" : "stopped")")
+        lines.append("Microphone: \(micStatusText)")
+        lines.append("Accessibility: \(axStatusText)")
+        lines.append("Model present: \(fileManager.fileExists(atPath: modelURL.path))")
+        lines.append("Whisper present: \(fileManager.fileExists(atPath: whisperURL.path))")
+        lines.append("Insertion: \(config.paste != 0 ? "automatic" : "clipboard")")
+        if let hotkeyError { lines.append("Hotkey error: \(hotkeyError)") }
+        if let lastError { lines.append("Last error: \(lastError)") }
+        lines.append("--- log tail ---")
+        lines.append(logTail(lines: 40))
+
+        let text = lines.joined(separator: "\n")
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        lastError = "Диагностика скопирована в буфер обмена."
+    }
+
+    private func logTail(lines count: Int) -> String {
+        guard let text = try? String(contentsOf: logURL, encoding: .utf8) else {
+            return "(log not found)"
+        }
+        let all = text.split(separator: "\n", omittingEmptySubsequences: false)
+        return all.suffix(count).joined(separator: "\n")
     }
 }

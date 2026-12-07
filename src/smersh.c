@@ -47,6 +47,7 @@ static const char *g_stop_reason = "limit";
 static char g_wav_path[SMERSH_PATH_MAX];
 static pid_t g_tr_pid = -1;
 static double g_tr_started = 0;
+static bool g_tr_cpu = false;
 static char g_tr_out_path[SMERSH_PATH_MAX];
 static char g_tr_err_path[SMERSH_PATH_MAX];
 
@@ -276,7 +277,7 @@ static void transcription_cleanup(void) {
     }
 }
 
-static bool start_transcription(void) {
+static bool start_transcription(bool force_cpu) {
     if (g_cfg.whisper[0] == '\0' || !file_exists(g_cfg.whisper)) {
         log_error("whisper-cli not found");
         notify("Не найден whisper-cli в бандле.");
@@ -295,12 +296,27 @@ static bool start_transcription(void) {
     tmp_file_path(g_tr_out_path, sizeof(g_tr_out_path), "out.txt");
     tmp_file_path(g_tr_err_path, sizeof(g_tr_err_path), "err.txt");
 
+    g_tr_cpu = force_cpu || getenv("SMERSH_FORCE_CPU") != NULL;
     char threads[16];
     snprintf(threads, sizeof(threads), "%d", g_cfg.threads);
-    const char *argv[] = {
-        g_cfg.whisper, "-m", g_cfg.model, "-f", g_wav_path,
-        "-l", g_cfg.lang, "-t", threads, "-nt", "-np", "-sns", NULL,
-    };
+    const char *argv[16];
+    int n = 0;
+    argv[n++] = g_cfg.whisper;
+    argv[n++] = "-m";
+    argv[n++] = g_cfg.model;
+    argv[n++] = "-f";
+    argv[n++] = g_wav_path;
+    argv[n++] = "-l";
+    argv[n++] = g_cfg.lang;
+    argv[n++] = "-t";
+    argv[n++] = threads;
+    if (g_tr_cpu) {
+        argv[n++] = "-ng";
+    }
+    argv[n++] = "-nt";
+    argv[n++] = "-np";
+    argv[n++] = "-sns";
+    argv[n] = NULL;
 
     posix_spawn_file_actions_t actions;
     posix_spawn_file_actions_init(&actions);
@@ -323,7 +339,8 @@ static bool start_transcription(void) {
     g_tr_pid = pid;
     g_tr_started = CFAbsoluteTimeGetCurrent();
     set_state(STATE_TRANSCRIBING);
-    log_info("transcribing %s (lang=%s, pid %d)", g_wav_path, g_cfg.lang, (int)pid);
+    log_info("transcribing %s (lang=%s, backend=%s, pid %d)", g_wav_path, g_cfg.lang,
+             g_tr_cpu ? "cpu" : "default", (int)pid);
     return true;
 }
 
@@ -343,11 +360,23 @@ static void finish_transcription(int status) {
                 memmove(err, err + (n - 600), 600);
                 err[600] = '\0';
             }
-            log_error("whisper failed (pid %d, code %d, %.2f s): %s", (int)pid, code, elapsed, err);
+            log_error("whisper failed (pid %d, code %d, %.2f s, backend=%s): %s",
+                      (int)pid, code, elapsed, g_tr_cpu ? "cpu" : "default", err);
             free(err);
         } else {
-            log_error("whisper failed (pid %d, code %d, %.2f s)", (int)pid, code, elapsed);
+            log_error("whisper failed (pid %d, code %d, %.2f s, backend=%s)", (int)pid, code,
+                      elapsed, g_tr_cpu ? "cpu" : "default");
         }
+
+        if (!g_tr_cpu) {
+            log_warn("retrying transcription on the CPU backend");
+            if (start_transcription(true)) {
+                return;
+            }
+            set_state(STATE_IDLE);
+            return;
+        }
+
         play_sound("Basso");
         notify("Не удалось распознать речь. Подробности в логе.");
         transcription_cleanup();
@@ -501,7 +530,7 @@ static void finalize_recording(int status) {
     play_sound("Pop");
     log_info("recording finished (%s): %.2f s", reason, seconds);
 
-    if (!start_transcription()) {
+    if (!start_transcription(false)) {
         set_state(STATE_IDLE);
     }
 }
@@ -608,7 +637,7 @@ static void housekeeping(CFRunLoopTimerRef timer, void *info) {
             log_warn("waitpid(whisper) failed: %s", strerror(errno));
             g_tr_pid = -1;
             set_state(STATE_IDLE);
-        } else if (CFAbsoluteTimeGetCurrent() - g_tr_started > 120.0) {
+        } else if (CFAbsoluteTimeGetCurrent() - g_tr_started > (g_tr_cpu ? 300.0 : 120.0)) {
             log_error("transcription timed out, killing whisper");
             kill(g_tr_pid, SIGKILL);
             status = 0;
