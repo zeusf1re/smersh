@@ -8,6 +8,36 @@
 скопировать на другой Mac, выдать разрешения и пользоваться. Homebrew, Python,
 Raycast и интернет на машине пользователя не нужны.
 
+![Окно Smersh](docs/screenshot.png)
+
+## Установка для друга (готовый .app)
+
+Другу не нужны Homebrew, Python, Xcode и интернет. Нужен Mac с **macOS 27+** и
+**Apple Silicon**.
+
+1. Откройте раздел **[Releases](../../releases/latest)** и скачайте
+   `Smersh-1.1.0.zip` (рядом лежит `Smersh-1.1.0.zip.sha256` для проверки).
+2. Распакуйте архив и перетащите `Smersh.app` в `/Applications`.
+3. Снимите quarantine:
+   ```sh
+   xattr -dr com.apple.quarantine /Applications/Smersh.app
+   ```
+   Либо правый клик по `.app` → **Open**. Если macOS всё равно блокирует:
+   **System Settings → Privacy & Security → Open Anyway**.
+4. Запустите `Smersh.app`. Появятся окно настроек и иконка `#` в меню-баре.
+   В разделе «Разрешения»:
+   - **Микрофон → Запросить** (или System Settings → Privacy & Security →
+     Microphone → Smersh);
+   - **Accessibility** — только для автовставки. В macOS 27 это
+     **Privacy & Security → Device Control and Data Access → Smersh**.
+     Без него текст остаётся в буфере — нажмёте ⌘V сами.
+5. В любом приложении: **⌥⌘R** → фраза → **⌥⌘R**. Режим вставки
+   («Только в буфер» / «Автовставка») переключается в окне Smersh.
+6. Автозапуск (необязательно): **System Settings → General → Login Items →
+   “+” → Applications/Smersh.app**.
+
+Подробный текстовый гайд: [INSTALL.txt](INSTALL.txt).
+
 ## Что внутри
 
 - Иконка `#` в меню-баре; окно настроек в стиле macOS.
@@ -50,7 +80,7 @@ make icon   # scripts/make-icon.sh -> resources/AppIcon.icns
 Отдельные команды: `make vendor`, `make model`, `make app`, `make icon`,
 `make clean`.
 
-## Установка
+## Установка из исходников (make install)
 
 ```sh
 make install          # /Applications/Smersh.app + LaunchAgent + запуск
@@ -72,18 +102,28 @@ SMERSH_INSTALL_DIR=~/Applications make install
 
 `make run` открывает `dist/Smersh.app` с окном.
 
-### Передача другому человеку
+### Публикация на GitHub
 
-Скопируйте `dist/Smersh.app`. На его Mac:
+В репозитории нет remote — добавьте свой и запушьте:
 
 ```sh
-xattr -dr com.apple.quarantine /Applications/Smersh.app
-open /Applications/Smersh.app
+git remote add origin git@github.com:USER/smersh.git
+git push -u origin master --tags
 ```
 
-Либо правый клик → **Open**, либо
-**System Settings → Privacy & Security → Open Anyway**. Приложение подписано
-ad-hoc и не нотаризовано, поэтому Gatekeeper будет ругаться — это ожидаемо.
+Соберите release-архив (`.app` с моделью внутри) и загрузите его в GitHub
+Releases:
+
+```sh
+make release
+# dist/Smersh-1.1.0.zip
+# dist/Smersh-1.1.0.zip.sha256
+```
+
+На GitHub: **Releases → Draft a new release**, тег `v1.1.0`, прикрепите
+`dist/Smersh-1.1.0.zip` и `...zip.sha256`, вставьте текст из
+[RELEASE_NOTES.md](RELEASE_NOTES.md). После публикации ссылка `Releases`
+в README начнёт вести на готовый архив.
 
 ## Первый запуск и разрешения
 
@@ -202,6 +242,7 @@ PURGE=1 make uninstall    # ещё конфиг и логи
 make app      # собрать dist/Smersh.app
 make run      # открыть приложение с окном
 make check    # автоматическая часть чек-листа (~40 c)
+make release  # dist/Smersh-<version>.zip + sha256 для GitHub Releases
 make clean
 ```
 
