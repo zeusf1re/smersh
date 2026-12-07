@@ -1,0 +1,371 @@
+import AppKit
+import AVFoundation
+import ApplicationServices
+import Darwin
+import Foundation
+
+@_silgen_name("proc_pidpath")
+private func _smersh_proc_pidpath(_ pid: Int32, _ buffer: UnsafeMutableRawPointer!,
+                                 _ buffersize: UInt32) -> Int32
+
+enum DaemonState: String {
+    case idle
+    case recording
+    case transcribing
+    case stopped
+}
+
+struct DaemonStatus: Decodable {
+    let state: String
+    let pid: Int32
+    let since: Int64?
+}
+
+struct SmershConfig: Equatable {
+    var lang = "ru"
+    var maxSeconds = 120
+    var paste = 1
+    var sounds = 1
+    var threads = 4
+}
+
+@MainActor
+final class AppModel: ObservableObject {
+    static let shared = AppModel()
+
+    @Published var state: DaemonState = .stopped
+    @Published var config = SmershConfig()
+    @Published var micAuthorization: AVAuthorizationStatus = .notDetermined
+    @Published var axTrusted = false
+    @Published var lastError: String?
+    @Published var hotkeyError: String?
+
+    private(set) var daemonPid: Int32?
+    private var daemonProcess: Process?
+    private var timer: Timer?
+    private var tick = 0
+    private var configWork: DispatchWorkItem?
+
+    private let fileManager = FileManager.default
+
+    var homeURL: URL { fileManager.homeDirectoryForCurrentUser }
+    var configURL: URL { homeURL.appendingPathComponent(".config/smersh/config") }
+    var stateDirURL: URL { homeURL.appendingPathComponent(".local/state/smersh") }
+    var statusURL: URL { stateDirURL.appendingPathComponent("status.json") }
+    var logURL: URL { stateDirURL.appendingPathComponent("smersh.log") }
+    var daemonURL: URL {
+        Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/smersh-daemon")
+    }
+
+    var daemonRunning: Bool {
+        guard let pid = daemonPid else { return false }
+        return Darwin.kill(pid, 0) == 0
+    }
+
+    var isRecording: Bool { state == .recording }
+    var isTranscribing: Bool { state == .transcribing }
+
+    var statusText: String {
+        switch state {
+        case .recording: return "Идёт запись…"
+        case .transcribing: return "Распознаю…"
+        case .idle: return "Готов"
+        case .stopped: return "Движок остановлен"
+        }
+    }
+
+    var statusSymbol: String {
+        switch state {
+        case .recording: return "record.circle"
+        case .transcribing: return "waveform"
+        case .idle: return "checkmark.circle"
+        case .stopped: return "pause.circle"
+        }
+    }
+
+    var micGranted: Bool { micAuthorization == .authorized }
+
+    var micStatusText: String {
+        switch micAuthorization {
+        case .authorized: return "Разрешён"
+        case .denied: return "Запрещён"
+        case .restricted: return "Ограничен"
+        case .notDetermined: return "Не запрошен"
+        @unknown default: return "Неизвестно"
+        }
+    }
+
+    var axStatusText: String { axTrusted ? "Разрешён" : "Не выдан" }
+
+    var version: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.1.0"
+    }
+
+    private init() {}
+
+    func start() {
+        readConfig()
+        refreshPermissions()
+        startDaemon()
+        startTimer()
+    }
+
+    func shutdown() {
+        timer?.invalidate()
+        timer = nil
+        stopDaemon()
+    }
+
+    // MARK: - Config
+
+    func readConfig() {
+        guard let text = try? String(contentsOf: configURL, encoding: .utf8) else { return }
+        var cfg = SmershConfig()
+        for rawLine in text.split(separator: "\n", omittingEmptySubsequences: false) {
+            let line = rawLine.trimmingCharacters(in: .whitespaces)
+            if line.isEmpty || line.hasPrefix("#") { continue }
+            guard let eq = line.firstIndex(of: "=") else { continue }
+            let key = line[..<eq].trimmingCharacters(in: .whitespaces)
+            let value = line[line.index(after: eq)...].trimmingCharacters(in: .whitespaces)
+            switch key {
+            case "lang": cfg.lang = value
+            case "max_seconds": cfg.maxSeconds = Int(value) ?? cfg.maxSeconds
+            case "paste": cfg.paste = Int(value) ?? cfg.paste
+            case "sounds": cfg.sounds = Int(value) ?? cfg.sounds
+            case "threads": cfg.threads = Int(value) ?? cfg.threads
+            default: break
+            }
+        }
+        config = cfg
+    }
+
+    func applyConfig() {
+        configWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            self?.saveConfig()
+        }
+        configWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
+    }
+
+    private func saveConfig() {
+        do {
+            try fileManager.createDirectory(at: configURL.deletingLastPathComponent(),
+                                            withIntermediateDirectories: true)
+            let text = """
+            # Smersh config
+            lang=\(config.lang)
+            max_seconds=\(config.maxSeconds)
+            paste=\(config.paste)
+            sounds=\(config.sounds)
+            threads=\(config.threads)
+            """
+            try text.write(to: configURL, atomically: true, encoding: .utf8)
+            if let pid = daemonPid, Darwin.kill(pid, 0) == 0 {
+                Darwin.kill(pid, SIGHUP)
+            }
+        } catch {
+            lastError = "Не удалось сохранить конфиг: \(error.localizedDescription)"
+        }
+    }
+
+    // MARK: - Daemon
+
+    func startDaemon() {
+        if let pid = daemonPid, Darwin.kill(pid, 0) == 0 {
+            return
+        }
+        if let status = readStatus(), status.state != "stopped", status.pid > 0,
+           Darwin.kill(status.pid, 0) == 0, isDaemon(pid: status.pid) {
+            daemonPid = status.pid
+            state = DaemonState(rawValue: status.state) ?? .idle
+            return
+        }
+        try? fileManager.removeItem(at: statusURL)
+        guard fileManager.isExecutableFile(atPath: daemonURL.path) else {
+            lastError = "Не найден движок: \(daemonURL.path)"
+            state = .stopped
+            return
+        }
+        let process = Process()
+        process.executableURL = daemonURL
+        process.arguments = []
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        do {
+            try process.run()
+            daemonProcess = process
+            daemonPid = process.processIdentifier
+            lastError = nil
+            state = .idle
+        } catch {
+            lastError = "Не удалось запустить движок: \(error.localizedDescription)"
+            state = .stopped
+        }
+    }
+
+    func stopDaemon() {
+        guard let pid = daemonPid else {
+            state = .stopped
+            return
+        }
+        if Darwin.kill(pid, 0) == 0 {
+            Darwin.kill(pid, SIGTERM)
+            for _ in 0..<40 {
+                if Darwin.kill(pid, 0) != 0 { break }
+                usleep(50_000)
+            }
+            if Darwin.kill(pid, 0) == 0 {
+                Darwin.kill(pid, SIGKILL)
+            }
+        }
+        daemonPid = nil
+        daemonProcess = nil
+        state = .stopped
+    }
+
+    func restartEngine() {
+        stopDaemon()
+        startDaemon()
+    }
+
+    func toggle() {
+        guard state != .transcribing else { return }
+        if daemonPid == nil || state == .stopped {
+            startDaemon()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                self?.sendToggle()
+            }
+        } else {
+            sendToggle()
+        }
+    }
+
+    private func sendToggle() {
+        guard let pid = daemonPid, Darwin.kill(pid, 0) == 0 else {
+            lastError = "Движок не запущен"
+            return
+        }
+        Darwin.kill(pid, SIGUSR2)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+            self?.refreshStatus()
+        }
+    }
+
+    func handleHotkey() {
+        toggle()
+    }
+
+    private func startTimer() {
+        timer?.invalidate()
+        let timer = Timer(timeInterval: 0.3, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.tick &+= 1
+                self.refreshStatus()
+                if self.tick % 8 == 0 {
+                    self.refreshPermissions()
+                }
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+    }
+
+    private func readStatus() -> DaemonStatus? {
+        guard let data = try? Data(contentsOf: statusURL) else { return nil }
+        return try? JSONDecoder().decode(DaemonStatus.self, from: data)
+    }
+
+    private func isDaemon(pid: Int32) -> Bool {
+        var buffer = [CChar](repeating: 0, count: 4096)
+        let length = buffer.withUnsafeMutableBytes { raw -> Int32 in
+            _smersh_proc_pidpath(pid, raw.baseAddress, UInt32(raw.count))
+        }
+        guard length > 0 else { return false }
+        return String(cString: buffer).hasSuffix("smersh-daemon")
+    }
+
+    private func refreshStatus() {
+        guard let status = readStatus() else {
+            if let pid = daemonPid, Darwin.kill(pid, 0) != 0 {
+                daemonPid = nil
+                daemonProcess = nil
+                state = .stopped
+            }
+            return
+        }
+        if status.pid > 0, Darwin.kill(status.pid, 0) == 0 {
+            if daemonPid != status.pid {
+                daemonPid = status.pid
+            }
+            if let newState = DaemonState(rawValue: status.state) {
+                state = newState
+            }
+        } else if daemonPid == status.pid || daemonPid == nil {
+            daemonPid = nil
+            daemonProcess = nil
+            state = .stopped
+        }
+    }
+
+    // MARK: - Permissions
+
+    func refreshPermissions() {
+        micAuthorization = AVCaptureDevice.authorizationStatus(for: .audio)
+        axTrusted = AXIsProcessTrusted()
+    }
+
+    func requestMicrophone() {
+        switch AVCaptureDevice.authorizationStatus(for: .audio) {
+        case .notDetermined:
+            AVCaptureDevice.requestAccess(for: .audio) { [weak self] _ in
+                Task { @MainActor in self?.refreshPermissions() }
+            }
+        case .denied, .restricted:
+            openMicrophoneSettings()
+        case .authorized:
+            break
+        @unknown default:
+            openMicrophoneSettings()
+        }
+    }
+
+    func requestAccessibility() {
+        let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+        let options = [key: true] as CFDictionary
+        _ = AXIsProcessTrustedWithOptions(options)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            self?.refreshPermissions()
+        }
+    }
+
+    func openAccessibilitySettings() {
+        openSettingsPane("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
+    }
+
+    func openMicrophoneSettings() {
+        openSettingsPane("x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")
+    }
+
+    private func openSettingsPane(_ string: String) {
+        guard let url = URL(string: string) else { return }
+        NSWorkspace.shared.open(url)
+    }
+
+    func openLog() {
+        do {
+            try fileManager.createDirectory(at: stateDirURL, withIntermediateDirectories: true)
+            if !fileManager.fileExists(atPath: logURL.path) {
+                fileManager.createFile(atPath: logURL.path, contents: nil)
+            }
+            NSWorkspace.shared.open(logURL)
+        } catch {
+            lastError = "Не удалось открыть лог: \(error.localizedDescription)"
+        }
+    }
+
+    func showWindow() {
+        SmershWindowController.shared.show()
+    }
+}

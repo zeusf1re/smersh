@@ -1,6 +1,6 @@
 #!/bin/bash
-# Build dist/Smersh.app: main binary, pasteboard helper, whisper-cli, dylibs,
-# model, ad-hoc signature. No Xcode required.
+# Build dist/Smersh.app: SwiftUI app, engine daemon, helpers, whisper-cli,
+# dylibs, model, app icon, ad-hoc signature. No Xcode required.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -11,18 +11,20 @@ VENDOR="$ROOT/vendor"
 MODEL_NAME="ggml-large-v3-turbo-q5_0.bin"
 
 CC="${CC:-clang}"
+SWIFTC="${SWIFTC:-swiftc}"
 ARCH_FLAGS="-arch arm64"
 MIN_MACOS="-mmacosx-version-min=13.0"
 CFLAGS="-std=c11 -O2 -g0 -Wall -Wextra -Wno-unused-parameter $ARCH_FLAGS $MIN_MACOS"
 OBJCFLAGS="-fobjc-arc -O2 -g0 -Wall -Wextra $ARCH_FLAGS $MIN_MACOS"
+SDK="$(xcrun --show-sdk-path)"
 
 mkdir -p "$BUILD"
 
-echo "build: compiling smersh"
+echo "build: compiling smersh-daemon"
 # shellcheck disable=SC2086
 $CC $CFLAGS \
     "$ROOT/src/smersh.c" "$ROOT/src/util.c" \
-    -o "$BUILD/smersh" \
+    -o "$BUILD/smersh-daemon" \
     -framework CoreFoundation
 
 echo "build: compiling recording helper"
@@ -32,13 +34,6 @@ $CC $CFLAGS \
     -o "$BUILD/smersh-rec" \
     -framework CoreFoundation -framework AudioToolbox
 
-echo "build: compiling hotkey helper"
-# shellcheck disable=SC2086
-$CC $OBJCFLAGS \
-    "$ROOT/src/hotkey_main.m" "$ROOT/src/util.c" \
-    -o "$BUILD/smersh-hotkey" \
-    -framework Cocoa -framework Carbon -framework CoreFoundation
-
 echo "build: compiling pasteboard helper"
 # shellcheck disable=SC2086
 $CC $OBJCFLAGS \
@@ -46,15 +41,30 @@ $CC $OBJCFLAGS \
     -o "$BUILD/smersh-pb" \
     -framework Cocoa -framework ApplicationServices
 
+echo "build: compiling SwiftUI app"
+# shellcheck disable=SC2086
+$SWIFTC -O -parse-as-library -target arm64-apple-macosx27.0 -sdk "$SDK" \
+    -module-name Smersh \
+    -o "$BUILD/Smersh" \
+    "$ROOT"/src/gui/*.swift \
+    -framework SwiftUI -framework AppKit -framework Carbon \
+    -framework AVFoundation -framework ApplicationServices
+
 echo "build: assembling $APP"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Helpers" \
          "$APP/Contents/Frameworks" "$APP/Contents/Resources/models"
 
 cp "$ROOT/resources/Info.plist" "$APP/Contents/Info.plist"
-install -m 755 "$BUILD/smersh" "$APP/Contents/MacOS/smersh"
+if [ ! -f "$ROOT/resources/AppIcon.icns" ]; then
+    echo "build: missing resources/AppIcon.icns (run scripts/make-icon.sh)" >&2
+    exit 1
+fi
+cp "$ROOT/resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
+
+install -m 755 "$BUILD/Smersh" "$APP/Contents/MacOS/Smersh"
+install -m 755 "$BUILD/smersh-daemon" "$APP/Contents/Helpers/smersh-daemon"
 install -m 755 "$BUILD/smersh-rec" "$APP/Contents/Helpers/smersh-rec"
-install -m 755 "$BUILD/smersh-hotkey" "$APP/Contents/Helpers/smersh-hotkey"
 install -m 755 "$BUILD/smersh-pb" "$APP/Contents/Helpers/smersh-pb"
 
 if [ -x "$VENDOR/whisper-cli" ]; then
@@ -128,8 +138,8 @@ check_binary() {
         exit 1
     fi
 }
-for bin in "$APP/Contents/MacOS/smersh" "$APP/Contents/Helpers/smersh-rec" \
-           "$APP/Contents/Helpers/smersh-hotkey" "$APP/Contents/Helpers/smersh-pb" \
+for bin in "$APP/Contents/MacOS/Smersh" "$APP/Contents/Helpers/smersh-daemon" \
+           "$APP/Contents/Helpers/smersh-rec" "$APP/Contents/Helpers/smersh-pb" \
            "$APP/Contents/Helpers/whisper-cli" "$APP/Contents/Frameworks/"*.dylib; do
     [ -f "$bin" ] && check_binary "$bin"
 done
@@ -140,8 +150,8 @@ done
 # ---------------------------------------------------------------------------
 echo "build: signing (ad-hoc)"
 for f in "$APP/Contents/Frameworks/"*.dylib "$APP/Contents/Helpers/whisper-cli" \
-         "$APP/Contents/Helpers/smersh-rec" "$APP/Contents/Helpers/smersh-hotkey" \
-         "$APP/Contents/Helpers/smersh-pb" "$APP/Contents/MacOS/smersh"; do
+         "$APP/Contents/Helpers/smersh-daemon" "$APP/Contents/Helpers/smersh-rec" \
+         "$APP/Contents/Helpers/smersh-pb" "$APP/Contents/MacOS/Smersh"; do
     [ -f "$f" ] || continue
     codesign --force --sign - --timestamp=none "$f" >/dev/null 2>&1
 done

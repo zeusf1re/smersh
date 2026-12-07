@@ -5,12 +5,15 @@ set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 APP="$ROOT/dist/Smersh.app"
-BIN="$APP/Contents/MacOS/smersh"
+GUI="$APP/Contents/MacOS/Smersh"
+DAEMON="$APP/Contents/Helpers/smersh-daemon"
 WHISPER="$APP/Contents/Helpers/whisper-cli"
 MODEL="$APP/Contents/Resources/models/ggml-large-v3-turbo-q5_0.bin"
+STATUS="$HOME/.local/state/smersh/status.json"
 IDLE_WAIT="${IDLE_WAIT:-30}"
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/smersh-check.XXXXXX")"
-PID=""
+GUI_PID=""
+DAEMON_PID=""
 
 FAIL=0
 ok()   { printf '  \033[32mok\033[0m   %s\n' "$*"; }
@@ -18,21 +21,25 @@ warn() { printf '  \033[33mwarn\033[0m %s\n' "$*"; }
 bad()  { printf '  \033[31mFAIL\033[0m %s\n' "$*"; FAIL=1; }
 
 cleanup() {
-    if [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null; then
-        kill "$PID" 2>/dev/null || true
-        wait "$PID" 2>/dev/null || true
+    if [ -n "$GUI_PID" ] && kill -0 "$GUI_PID" 2>/dev/null; then
+        kill "$GUI_PID" 2>/dev/null || true
     fi
+    if [ -n "$DAEMON_PID" ] && kill -0 "$DAEMON_PID" 2>/dev/null; then
+        kill "$DAEMON_PID" 2>/dev/null || true
+    fi
+    pkill -f "^${GUI}( |$)" >/dev/null 2>&1 || true
+    pkill -f "^${DAEMON}( |$)" >/dev/null 2>&1 || true
     rm -rf "$TMP"
 }
 trap cleanup EXIT
 
 find_pid() {
-    pgrep -f "^${1}$" | head -1
+    pgrep -f "^${1}( |$)" | head -1
 }
 
 wait_for_pid() {
     local bin="$1" n=0 pid=""
-    while [ "$n" -lt 40 ]; do
+    while [ "$n" -lt 60 ]; do
         pid="$(find_pid "$bin")"
         if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
             echo "$pid"
@@ -46,9 +53,10 @@ wait_for_pid() {
 
 echo "== bundle =="
 if [ -d "$APP" ]; then ok "$APP"; else bad "missing $APP"; exit 1; fi
-for f in "Contents/Info.plist" "Contents/MacOS/smersh" "Contents/Helpers/smersh-rec" \
-         "Contents/Helpers/smersh-hotkey" "Contents/Helpers/smersh-pb" \
-         "Contents/Helpers/whisper-cli" \
+for f in "Contents/Info.plist" "Contents/MacOS/Smersh" \
+         "Contents/Helpers/smersh-daemon" "Contents/Helpers/smersh-rec" \
+         "Contents/Helpers/smersh-pb" "Contents/Helpers/whisper-cli" \
+         "Contents/Resources/AppIcon.icns" \
          "Contents/Resources/models/ggml-large-v3-turbo-q5_0.bin"; do
     if [ -f "$APP/$f" ]; then ok "$f"; else bad "missing $f"; fi
 done
@@ -62,6 +70,16 @@ if [ "$(plutil -extract LSUIElement raw "$APP/Contents/Info.plist" 2>/dev/null)"
     ok "LSUIElement=true"
 else
     bad "LSUIElement is not true"
+fi
+if [ "$(plutil -extract CFBundleExecutable raw "$APP/Contents/Info.plist" 2>/dev/null)" = "Smersh" ]; then
+    ok "CFBundleExecutable=Smersh"
+else
+    bad "CFBundleExecutable is not Smersh"
+fi
+if [ "$(plutil -extract CFBundleIconFile raw "$APP/Contents/Info.plist" 2>/dev/null)" = "AppIcon" ]; then
+    ok "CFBundleIconFile=AppIcon"
+else
+    bad "CFBundleIconFile is not AppIcon"
 fi
 if [ -n "$(plutil -extract NSMicrophoneUsageDescription raw "$APP/Contents/Info.plist" 2>/dev/null)" ]; then
     ok "NSMicrophoneUsageDescription present"
@@ -83,8 +101,7 @@ fi
 
 echo "== no absolute Homebrew paths =="
 abs_bad=0
-for bin in "$APP/Contents/MacOS/smersh" "$APP/Contents/Helpers/smersh-rec" \
-           "$APP/Contents/Helpers/smersh-hotkey" \
+for bin in "$GUI" "$DAEMON" "$APP/Contents/Helpers/smersh-rec" \
            "$APP/Contents/Helpers/smersh-pb" "$WHISPER" "$APP/Contents/Frameworks/"*.dylib; do
     if otool -L "$bin" 2>/dev/null | grep -Eq '(/opt/homebrew/|/usr/local/)'; then
         bad "absolute path in $bin"
@@ -92,6 +109,14 @@ for bin in "$APP/Contents/MacOS/smersh" "$APP/Contents/Helpers/smersh-rec" \
     fi
 done
 [ "$abs_bad" -eq 0 ] && ok "all Mach-O dependencies are bundle-relative"
+
+echo "== icon =="
+icon_bytes=$(stat -f%z "$APP/Contents/Resources/AppIcon.icns" 2>/dev/null || echo 0)
+if [ "$icon_bytes" -gt 10000 ]; then
+    ok "AppIcon.icns present ($(du -h "$APP/Contents/Resources/AppIcon.icns" | cut -f1))"
+else
+    bad "AppIcon.icns missing or too small"
+fi
 
 echo "== model =="
 model_bytes=$(stat -f%z "$MODEL" 2>/dev/null || echo 0)
@@ -128,36 +153,56 @@ if "$TMP/copy/Smersh.app/Contents/Helpers/whisper-cli" --version >/dev/null 2>&1
 else
     bad "bundled whisper-cli fails from a copied app"
 fi
+if [ -x "$TMP/copy/Smersh.app/Contents/MacOS/Smersh" ] && \
+   [ -x "$TMP/copy/Smersh.app/Contents/Helpers/smersh-daemon" ]; then
+    ok "GUI and daemon present in copied app"
+else
+    bad "GUI or daemon missing in copied app"
+fi
 
 echo "== idle process =="
-pkill -f "^${BIN}$" >/dev/null 2>&1 || true
-pkill -f "^${APP}/Contents/Helpers/smersh-hotkey$" >/dev/null 2>&1 || true
-sleep 0.5
-open -n --env SMERSH_NO_AX_PROMPT=1 "$APP" 2>/dev/null
-if PID="$(wait_for_pid "$BIN")"; then
-    ok "app started (pid $PID)"
-    printf '  ... waiting %s s for idle RSS\n' "$IDLE_WAIT"
-    sleep "$IDLE_WAIT"
-    if kill -0 "$PID" 2>/dev/null; then
-        rss=$(ps -o rss= -p "$PID" | tr -d ' ')
-        if [ -n "$rss" ] && [ "$rss" -le 10240 ]; then
-            ok "idle RSS ${rss} KB (<= 10240 KB)"
+pkill -f "^${GUI}( |$)" >/dev/null 2>&1 || true
+pkill -f "^${DAEMON}( |$)" >/dev/null 2>&1 || true
+sleep 1
+open -g "$APP" --args --background 2>/dev/null
+if GUI_PID="$(wait_for_pid "$GUI")"; then
+    ok "GUI started (pid $GUI_PID)"
+    if DAEMON_PID="$(wait_for_pid "$DAEMON")"; then
+        ok "engine started (pid $DAEMON_PID)"
+        for _ in $(seq 1 40); do
+            if [ -f "$STATUS" ] && grep -q "\"pid\":$DAEMON_PID" "$STATUS" 2>/dev/null; then
+                break
+            fi
+            sleep 0.25
+        done
+        if [ -f "$STATUS" ] && grep -q '"state":"idle"' "$STATUS" 2>/dev/null; then
+            ok "status file reports idle"
         else
-            bad "idle RSS ${rss:-?} KB (> 10240 KB)"
+            bad "status file does not report idle"
         fi
-        hk=$(pgrep -f "^${APP}/Contents/Helpers/smersh-hotkey$" | wc -l | tr -d ' ')
-        if [ "$hk" = "1" ]; then ok "hotkey helper running"; else bad "hotkey helper count: $hk"; fi
-        helpers=$(pgrep -f 'smersh-(rec|pb)|whisper-cli' | wc -l | tr -d ' ')
-        if [ "$helpers" = "0" ]; then ok "no recording/paste/whisper helpers while idle"; else bad "$helpers helper(s) resident while idle"; fi
+
+        printf '  ... waiting %s s for idle RSS\n' "$IDLE_WAIT"
+        sleep "$IDLE_WAIT"
+
+        if kill -0 "$DAEMON_PID" 2>/dev/null; then
+            rss=$(ps -o rss= -p "$DAEMON_PID" | tr -d ' ')
+            if [ -n "$rss" ] && [ "$rss" -le 10240 ]; then
+                ok "engine idle RSS ${rss} KB (<= 10240 KB)"
+            else
+                bad "engine idle RSS ${rss:-?} KB (> 10240 KB)"
+            fi
+            gui_rss=$(ps -o rss= -p "$GUI_PID" 2>/dev/null | tr -d ' ')
+            [ -n "$gui_rss" ] && ok "GUI RSS ${gui_rss} KB (not part of the 10 MB engine budget)"
+            helpers=$(pgrep -f 'smersh-(rec|pb)|whisper-cli' | wc -l | tr -d ' ')
+            if [ "$helpers" = "0" ]; then ok "no recording/paste/whisper helpers while idle"; else bad "$helpers helper(s) resident while idle"; fi
+        else
+            bad "engine exited during idle measurement"
+        fi
     else
-        bad "app exited during idle measurement"
+        bad "engine did not start"
     fi
-    kill "$PID" 2>/dev/null || true
-    wait "$PID" 2>/dev/null || true
-    pkill -f "^${APP}/Contents/Helpers/smersh-hotkey$" >/dev/null 2>&1 || true
-    PID=""
 else
-    bad "app did not start"
+    bad "GUI did not start"
 fi
 
 echo

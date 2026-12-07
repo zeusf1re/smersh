@@ -1,55 +1,54 @@
 # Smersh
 
-Системная голосовая диктовка для macOS: **⌥⌘R** — говорите, **⌥⌘R** — текст
-появляется в активном приложении. Полностью локально (whisper.cpp), без облака,
-подписок и внешних сервисов.
+Локальная голосовая диктовка для macOS с меню-баром и окном настроек.
+**⌥⌘R** — говорите, **⌥⌘R** — текст распознан. Всё локально: whisper.cpp,
+без облака, подписок и внешних сервисов.
 
-Статус: **v1**. Один самодостаточный `Smersh.app`: его можно скопировать на другой
-Mac, выдать два разрешения (микрофон и Accessibility) и пользоваться. Homebrew,
-Python, Raycast и интернет на машине пользователя не нужны.
+Статус: **v1.1** (GUI + меню-бар). Один самодостаточный `Smersh.app`: его можно
+скопировать на другой Mac, выдать разрешения и пользоваться. Homebrew, Python,
+Raycast и интернет на машине пользователя не нужны.
 
 ## Что внутри
 
-- Глобальный хоткей Carbon `RegisterEventHotKey` — ⌥⌘R (с любой Command).
-- Запись 16 кГц / моно / 16 бит, WAV, лимит 120 с. Запись короче 0.4 с игнорируется.
+- Иконка `#` в меню-баре; окно настроек в стиле macOS.
+- Глобальный хоткей ⌥⌘R (с любой Command), toggle.
+- Запись 16 кГц / моно / 16 бит, WAV, лимит 120 с (настраивается).
 - Локальное распознавание встроенным `whisper-cli` (whisper.cpp 1.9.5) и моделью
   `ggml-large-v3-turbo-q5_0.bin` (547 МБ), язык по умолчанию `ru`.
-- Вставка через pasteboard + синтетический `Cmd+V`, с полным восстановлением
-  прежнего содержимого буфера через 300 мс.
-- Без UI: ни окон, ни меню-бара, ни настроек. Только звуки и уведомления об ошибках.
-- Резидентный процесс без AppKit/Foundation/Carbon. Глобальный хоткей живёт в
-  отдельном Cocoa-helper, запись/распознавание/вставка — в короткоживущих helper'ах.
-  RSS главного процесса в простое ≈ 5 МБ (лимит ТЗ — 10 МБ).
+- Вставка через pasteboard + синтетический `Cmd+V` с полным восстановлением
+  прежнего буфера; либо режим «только в буфер» (`paste=0`).
+- Без облака и телеметрии.
 
 ## Требования
 
 - **macOS 27+** и **Apple Silicon (arm64)**.
-  Главный процесс собран с `-mmacosx-version-min=13.0`, но встроенный
-  `whisper-cli` из Homebrew 1.9.5 собран под macOS 27. На более старой системе
-  распознавание не запустится. Для более широкой совместимости whisper.cpp нужно
-  собирать из исходников (в v1 не делается).
-- Для **сборки**: Command Line Tools (clang, codesign, afconvert) и Homebrew-пакеты
-  `whisper-cpp`, `ggml`, `libomp`. Xcode.app не нужен.
-- Для **использования** готового `.app`: ничего, кроме самой macOS.
+  Встроенный `whisper-cli` из Homebrew 1.9.5 собран под macOS 27.
+- Для **сборки**: Command Line Tools (clang, swiftc, codesign, sips, iconutil),
+  Homebrew-пакеты `whisper-cpp`, `ggml`, `libomp`. Xcode.app не нужен.
+- Для **использования** готового `.app`: ничего, кроме macOS.
 
 ## Сборка
 
 ```sh
 brew install whisper-cpp ggml libomp   # только для сборки
-make                                    # получится dist/Smersh.app
+make                                    # dist/Smersh.app
 ```
 
 `make` сам:
 
-1. копирует `whisper-cli` и его dylibs из Homebrew в `vendor/`
-   (`scripts/fetch-vendor.sh`);
-2. копирует модель из `~/.local/share/whisper-cpp/` в `vendor/models/`,
-   а если её нет — скачивает с Hugging Face (`scripts/model.sh`);
-3. собирает бинарники и `.app`, правит install names на
-   `@executable_path/../Frameworks/...`, подписывает ad-hoc (`scripts/build-app.sh`).
+1. копирует `whisper-cli` и его dylibs из Homebrew в `vendor/`;
+2. копирует модель из `~/.local/share/whisper-cpp/` (или скачивает с Hugging Face);
+3. собирает SwiftUI-приложение, C-движок и helper'ы;
+4. переписывает install names на bundle-relative, подписывает ad-hoc.
 
-Модель и бинарники не хранятся в git (`vendor/`, `dist/` в `.gitignore`).
-Отдельные команды: `make vendor`, `make model`, `make app`, `make clean`.
+Иконка уже лежит в `resources/AppIcon.icns`. Перегенерировать:
+
+```sh
+make icon   # scripts/make-icon.sh -> resources/AppIcon.icns
+```
+
+Отдельные команды: `make vendor`, `make model`, `make app`, `make icon`,
+`make clean`.
 
 ## Установка
 
@@ -60,109 +59,111 @@ make install          # /Applications/Smersh.app + LaunchAgent + запуск
 Полезные варианты:
 
 ```sh
-NO_LAUNCH_AGENT=1 make install       # без автозапуска
-NO_START=1 make install              # не открывать приложение сразу
+NO_LAUNCH_AGENT=1 make install   # без автозапуска
+NO_START=1 make install          # не открывать окно сразу
 SMERSH_INSTALL_DIR=~/Applications make install
 ```
 
-`make install` копирует `.app` через `ditto`, снимает quarantine (если был) и
-ставит `~/Library/LaunchAgents/com.smersh.app.plist`. LaunchAgent запускает
-приложение через `open -g -a`, чтобы TCC по-прежнему привязывал разрешения к
-`Smersh.app`, а не к `launchd`.
+`make install` копирует `.app`, снимает quarantine (если был) и ставит
+`~/Library/LaunchAgents/com.smersh.app.plist`. При входе LaunchAgent запускает
+приложение в фоне (`--background`): появится только иконка `#` в меню-баре,
+без окна и без иконки в Dock. После установки `make install` открывает окно
+один раз.
 
-Если `/Applications` недоступен для записи, скопируйте вручную:
-
-```sh
-sudo ditto dist/Smersh.app /Applications/Smersh.app
-scripts/install-launchagent.sh /Applications/Smersh.app
-```
+`make run` открывает `dist/Smersh.app` с окном.
 
 ### Передача другому человеку
 
-Скопируйте `dist/Smersh.app` (можно zip-архивом). На его Mac:
+Скопируйте `dist/Smersh.app`. На его Mac:
 
 ```sh
 xattr -dr com.apple.quarantine /Applications/Smersh.app
 open /Applications/Smersh.app
 ```
 
-Либо правый клик по `.app` → **Open**, либо
+Либо правый клик → **Open**, либо
 **System Settings → Privacy & Security → Open Anyway**. Приложение подписано
 ad-hoc и не нотаризовано, поэтому Gatekeeper будет ругаться — это ожидаемо.
 
 ## Первый запуск и разрешения
 
-Приложение фоновое (`LSUIElement=1`), иконки в Dock нет. Нужны два разрешения:
+Запустите `Smersh.app`. Появится окно настроек и иконка `#` в меню-баре.
 
-1. **Микрофон.** Запрос появится при первой записи (⌥⌘R). Если пропустить:
+1. **Микрофон.** В окне: «Разрешения → Микрофон → Запросить». Если пропустить,
+   запрос появится при первой диктовке. Вручную:
    **System Settings → Privacy & Security → Microphone → Smersh**.
-2. **Accessibility.** Нужно для синтетического `Cmd+V`. В macOS 27 эта панель
-   называется **Privacy & Security → Device Control and Data Access**
-   (в более старых версиях — Accessibility). При старте Smersh проверяет доступ,
-   показывает системный запрос «Smersh would like to control this Mac» и
-   открывает нужную панель. Включите тумблер **Smersh**.
-   Без этого текст не вставляется, но копируется в буфер и появляется
-   уведомление — можно нажать ⌘V вручную.
+2. **Accessibility — только для автовставки.** Нужно для синтетического `Cmd+V`.
+   В macOS 27 панель называется **Privacy & Security → Device Control and Data
+   Access** (в старых версиях — Accessibility). Включите тумблер **Smersh**.
+   Без этого текст остаётся в буфере обмена — это нормальный режим, если
+   автовставка не нужна.
 
 После **пересборки** ad-hoc подпись меняется (CDHash), и macOS может снова
-спросить микрофон/Accessibility. Это нормально: включите Smersh заново.
-Готовый `.app` без пересборки разрешения не теряет.
+спросить микрофон/Accessibility. Это нормально. Если в списке несколько
+`Smersh` от старых сборок — удалите лишние кнопкой «−» и включите текущую.
 
 ## Использование
 
-1. В любом приложении (Telegram, TextEdit, Safari, терминал) нажмите **⌥⌘R**.
-   Прозвучит короткий сигнал, начнётся запись.
-2. Скажите фразу по-русски.
-3. Нажмите **⌥⌘R** ещё раз. Через ~1–3 секунды текст появится в поле ввода,
-   прежнее содержимое буфера вернётся.
-
-Особенности:
-
-- Запись останавливается сама на 120 секундах (настраивается).
-- Нажатие короче 0.4 с ничего не вставляет.
-- Если Accessibility не выдан: текст остаётся в буфере + уведомление.
-- Если `paste=0` в конфиге: текст только копируется в буфер.
+- **⌥⌘R** — начать запись; **⌥⌘R** — остановить и распознать.
+- Или меню-бар `#` → «Начать/Остановить диктовку».
+- Текст вставляется в активное приложение либо остаётся в буфере (режим
+  «Только в буфер»).
+- Запись останавливается сама на 120 секундах; нажатие короче 0.4 с
+  игнорируется.
 - Во время распознавания хоткей игнорируется (короткий сигнал ошибки).
+
+### Dock и меню-бар
+
+- В фоне приложение живёт только в меню-баре (`#`).
+- Пока открыто окно настроек, Smersh показывается и в Dock.
+- Закрыли окно — иконка из Dock исчезает, меню-бар остаётся.
+- Приложение можно открыть из Finder/Spotlight — откроется окно.
+
+## Окно настроек
+
+- шапка с иконкой `#` и текущим статусом;
+- «Диктовка»: горячая клавиша, язык, максимальная длительность;
+- «Вставка»: «Только в буфер» / «Автовставка»;
+- «Разрешения»: микрофон и Accessibility, кнопки запроса и открытия панелей;
+- «Звуки»: сигналы старта/стопа;
+- «Движок»: статус, перезапуск, открыть лог;
+- «Модель»: файл, размер, локальное распознавание;
+- «О программе».
+
+Интерфейс монохромный (графитовый акцент), следует системной светлой/тёмной
+теме. Иконка приложения — тёмный графитовый squircle с белым `#`, вписывается
+в ваш режим `TintedDark`.
 
 ## Конфиг
 
-Файл `~/.config/smersh/config`, формат `key=value`, комментарии — `#`.
-Применяется при старте; перезапустите приложение после правки.
+Файл `~/.config/smersh/config`, формат `key=value`. Окно настроек читает и
+пишет его же; после изменения GUI посылает движку `SIGHUP`.
 
 ```ini
 lang=ru
 max_seconds=120
-paste=1
+paste=0
 sounds=1
-
-# необязательные
 threads=4
-# model=/полный/путь/к/ggml-large-v3-turbo-q5_0.bin
-# whisper=/полный/путь/к/whisper-cli
 ```
 
-Переменные окружения имеют приоритет:
+- `paste=0` — только в буфер обмена, без Cmd+V (текущий режим на этой машине).
+- `paste=1` — автовставка (нужен Accessibility).
+- `lang` — `ru`, `en`, `auto`.
+- `max_seconds` — 1…600.
 
-| Переменная | Значение |
-| --- | --- |
-| `SMERSH_LANG` | язык whisper (`ru`, `en`, `auto`, …) |
-| `SMERSH_MODEL` | путь к ggml-модели |
-| `SMERSH_WHISPER` | путь к `whisper-cli` |
-| `SMERSH_CONFIG` | путь к другому файлу конфига |
+Переменные окружения движка имеют приоритет:
+`SMERSH_LANG`, `SMERSH_MODEL`, `SMERSH_WHISPER`, `SMERSH_CONFIG`.
+GUI читает стандартный путь `~/.config/smersh/config`.
 
-Значения по умолчанию: `lang=ru`, `max_seconds=120`, `paste=1`, `sounds=1`,
-`threads=4`.
+## Статус и логи
 
-## Логи
-
-`~/.local/state/smersh/smersh.log` — старт, параметры, длительности записи и
-распознавания, ошибки, пути. Текст расшифровки по умолчанию **не** пишется в лог.
-Для отладки можно запустить с `SMERSH_LOG_TEXT=1` (текст попадёт в лог) или
-`SMERSH_KEEP_WAV=1` (сохранить WAV).
-
-```sh
-tail -f ~/.local/state/smersh/smersh.log
-```
+- `~/.local/state/smersh/status.json` — состояние движка (`idle`, `recording`,
+  `transcribing`, `stopped`) и PID. GUI обновляет по нему меню-бар и окно.
+- `~/.local/state/smersh/smersh.log` — старт, параметры, длительности,
+  ошибки, пути. Текст расшифровки по умолчанию не пишется.
+- Для отладки: `SMERSH_LOG_TEXT=1` (текст в лог), `SMERSH_KEEP_WAV=1`
+  (сохранить WAV).
 
 ## Автозапуск
 
@@ -172,11 +173,11 @@ tail -f ~/.local/state/smersh/smersh.log
 ~/Library/LaunchAgents/com.smersh.app.plist
 ```
 
-Проверить и перезапустить:
+Он запускает приложение с `--background`, поэтому при входе появляется только
+меню-бар. Проверить:
 
 ```sh
 launchctl print gui/$(id -u)/com.smersh.app
-launchctl kickstart -k gui/$(id -u)/com.smersh.app
 ```
 
 Убрать автозапуск, не удаляя приложение:
@@ -186,18 +187,6 @@ launchctl bootout gui/$(id -u) ~/Library/LaunchAgents/com.smersh.app.plist
 rm ~/Library/LaunchAgents/com.smersh.app.plist
 ```
 
-## Обновление и пересборка
-
-```sh
-git pull
-make            # пересобрать dist/Smersh.app
-make install
-```
-
-После переустановки проверьте микрофон и Accessibility: подпись изменилась,
-TCC может попросить разрешения заново. Модель в `vendor/models/` не
-перекачивается, если уже есть.
-
 ## Удаление
 
 ```sh
@@ -206,131 +195,113 @@ PURGE=1 make uninstall    # ещё конфиг и логи
 ```
 
 Если ставили в другой каталог: `SMERSH_INSTALL_DIR=... make uninstall`.
-Конфиг (`~/.config/smersh`) и логи (`~/.local/state/smersh`) по умолчанию
-сохраняются.
 
 ## Разработка
 
 ```sh
 make app      # собрать dist/Smersh.app
-make run      # открыть приложение
-make check    # автоматическая часть чек-листа SPEC.md (~40 c)
+make run      # открыть приложение с окном
+make check    # автоматическая часть чек-листа (~40 c)
 make clean
 ```
 
-`make check` проверяет структуру бандла, `Info.plist`, ad-hoc подпись,
-отсутствие абсолютных путей Homebrew, наличие модели, запуск встроенного
-`whisper-cli` (включая тест распознавания через `say`), работу из скопированного
-`.app`, запущенный Cocoa-helper хоткея и idle RSS ≤ 10 МБ через 30 секунд.
+`make check` проверяет структуру бандла, `Info.plist`, иконку, ad-hoc подпись,
+отсутствие абсолютных путей Homebrew, модель, запуск встроенного `whisper-cli`
+(включая распознавание через `say`), работу из скопированного `.app`, запуск
+GUI в фоне, статус движка и idle RSS движка ≤ 10 МБ. GUI-процесс в лимит
+движка не входит — его RSS выводится отдельно.
 
-Ручной чек-лист из `SPEC.md` (то, что нельзя проверить скриптом):
-
-1. ⌥⌘R в TextEdit/Telegram/Safari/терминале → русская фраза → ⌥⌘R → текст вставлен,
-   прежний буфер вернулся.
-2. Запись >120 с останавливается сама.
-3. Нажатие <0.4 с ничего не вставляет.
-4. Без Accessibility — текст в буфере + уведомление, без падения.
-5. После перезагрузки/входа приложение снова слушает хоткей.
-
-Полезные env-переменные для отладки: `SMERSH_LOG_TEXT=1`, `SMERSH_KEEP_WAV=1`,
-`SMERSH_NO_AX_PROMPT=1` (не показывать запрос Accessibility при старте),
-`SMERSH_STDERR=1` (дублировать лог в stderr).
-
-### Структура репозитория
-
-```
-src/smersh.c        резидентный процесс: состояние, конфиг, процессы
-src/hotkey_main.m   smersh-hotkey: Cocoa-helper глобального хоткея
-src/audio.c/.h      AudioQueue → WAV (используется только helper'ом)
-src/rec_main.c      smersh-rec: запись в отдельном процессе
-src/pb_helper.m     smersh-pb: AppKit-помощник pasteboard + Cmd+V
-src/util.c          пути, конфиг, логи, spawn/reap
-src/common.h
-resources/Info.plist
-scripts/            fetch-vendor, model, build-app, install, launchagent,
-                    uninstall, check
-Makefile
-```
+Физическое нажатие ⌥⌘R и работу вставки в конкретных приложениях нужно
+проверять руками (см. чек-лист в `SPEC.md`).
 
 ### Архитектура и память
 
 ```
 Smersh.app/Contents/
-  MacOS/smersh                 # ~5 МБ RSS в простое, только CoreFoundation
-  Helpers/smersh-hotkey        # Cocoa/Carbon: глобальный ⌥⌘R, резидентный
-  Helpers/smersh-rec           # AudioToolbox, живёт только во время записи
-  Helpers/smersh-pb            # AppKit, живёт только во время вставки
+  MacOS/Smersh                 # SwiftUI: меню-бар, окно, глобальный хоткей
+  Helpers/smersh-daemon        # C-движок: запись/whisper/pasteboard, ~5 МБ
+  Helpers/smersh-rec           # AudioToolbox, только на время записи
+  Helpers/smersh-pb            # AppKit, только на время вставки
   Helpers/whisper-cli          # распознавание по требованию
-  Frameworks/*.dylib           # whisper/ggml/libomp, пути переписаны
+  Frameworks/*.dylib           # whisper/ggml/libomp
   Resources/models/*.bin       # 547 МБ
+  Resources/AppIcon.icns       # иконка #
 ```
 
-Главный процесс не линкует AppKit/AVFoundation/Carbon и не грузит AudioToolbox;
-ApplicationServices (Accessibility/CGEvent) тоже живёт только в `smersh-pb`.
-Глобальный хоткей вынесен в `smersh-hotkey`: на macOS 27 Carbon-хоткей,
-зарегистрированный из «голого» CoreFoundation-процесса, не доставляется —
-нужен контекст Cocoa/NSApplication. Helper получает нажатие и шлёт родителю
-`SIGUSR2`; память helper'а не входит в RSS главного процесса.
-Запись, распознавание и работа с pasteboard — короткоживущие дочерние процессы.
-Поэтому лимит 10 МБ соблюдается и после нескольких диктовок.
+- GUI (SwiftUI) держит Carbon-хоткей и посылает движку `SIGUSR2`.
+- Движок не линкует AppKit/Carbon; после записи/распознавания/вставки его RSS
+  остаётся ~5 МБ. Помощники — короткоживущие.
+- GUI в фоне занимает ~80 МБ, с открытым окном — ~120 МБ (SwiftUI/AppKit).
+  Это плата за графический интерфейс; лимит 10 МБ относится к движку.
+- Движок завершается, если GUI закрылся (проверка родителя).
 
-## Ограничения v1
+### Структура репозитория
 
-- Нет UI, меню-бара, истории, настроек и per-app режимов — только конфиг.
-- Один язык за раз (`lang`), по умолчанию русский.
-- Нет push-to-talk и различения левой/правой Command.
+```
+src/smersh.c        C-движок: запись/распознавание/вставка, статус
+src/gui/            SwiftUI-приложение: AppModel, окно, меню-бар, хоткей
+src/audio.c/.h      AudioQueue → WAV (только для smersh-rec)
+src/rec_main.c      smersh-rec
+src/pb_helper.m     smersh-pb: AppKit pasteboard + Cmd+V
+src/util.c          пути, конфиг, логи, spawn/reap
+src/common.h
+resources/Info.plist
+resources/AppIcon.icns
+scripts/            fetch-vendor, model, build-app, make-icon, install,
+                    launchagent, uninstall, check
+Makefile
+```
+
+## Ограничения v1.1
+
+- macOS 27+ и arm64: встроенный whisper-cli собран под macOS 27.
 - Ad-hoc подпись, без нотаризации; после пересборки TCC может сброситься.
-- Модель large-v3-turbo q5_0: ~547 МБ в бандле и ~1–2 с на распознавание
-  короткой фразы на M4.
-- Carbon-хоткей не срабатывает в редких приложениях, которые перехватывают
-  вообще все нажатия (некоторые саморисуемые редакторы/терминалы). В обычных
-  Telegram/TextEdit/Safari/терминалах работает.
-- Рядом с главным процессом постоянно работает `smersh-hotkey` (Cocoa): на
-  macOS 27 Carbon-хоткей не доставляется из «голого» CoreFoundation-процесса.
-  Это второй процесс, его память не входит в RSS-лимит главного. Если хоткей
-  занят другим приложением, helper пишет `RegisterEventHotKey failed` и
-  завершается, а Smersh перезапускает его каждые 5 секунд.
+- Модель ~547 МБ; распознавание ~1–2 с на короткую фразу на M4.
+- GUI — SwiftUI-процесс с обычным потреблением памяти (десятки МБ).
+- Полноценный Liquid Glass `.icon` из Icon Composer без Xcode/actool не
+  собирается; используется grayscale `.icns`, который соответствует
+  `TintedDark`. Меню-барная иконка — template `#`.
+- Carbon-хоткей в редких приложениях, которые перехватывают все нажатия, может
+  не сработать; в обычных Telegram/TextEdit/Safari/терминалах работает.
+- Если хоткей занят другим приложением, GUI покажет предупреждение в окне и
+  логе.
 
 ## Troubleshooting
 
+**Нет иконки в меню-баре.**
+Проверьте `pgrep -x Smersh`. Запустите `open /Applications/Smersh.app` или
+`make run`. Если приложение упало — смотрите лог.
+
 **Хоткей не реагирует.**
-Проверьте, что живы оба процесса: `pgrep -x smersh` и `pgrep -x smersh-hotkey`.
-Посмотрите лог: там должно быть `hotkey helper ready`. Если helper пишет
-`RegisterEventHotKey failed`, комбинацию заняло другое приложение — закройте его.
-Само по себе нажатие хоткея не требует Accessibility.
+Убедитесь, что GUI жив (`pgrep -x Smersh`) и в окне нет предупреждения
+«Хоткей занят». Комбинацию могло занять другое приложение. Само нажатие
+хоткея не требует Accessibility.
 
-**Нет записи / тишина.**
-Проверьте микрофон в System Settings → Privacy & Security → Microphone.
-После пересборки разрешение могло сброситься. В логе будет
-`AudioQueueStart failed` или `capture failed`.
+**Нет микрофона.**
+Разрешите в окне «Разрешения → Микрофон» или в
+System Settings → Privacy & Security → Microphone. После пересборки
+разрешение могло сброситься.
 
-**Текст не вставляется, но уведомление есть.**
-Не выдан Accessibility. В macOS 27 включите Smersh в
-Privacy & Security → Device Control and Data Access (в старых версиях —
-Accessibility), перезапустите приложение. Пока доступа нет, текст остаётся
-в буфере.
+**Текст не вставляется.**
+Проверьте режим «Вставка»: если выбран «Только в буфер», это нормально —
+нажмите ⌘V. Для автовставки включите Accessibility/Device Control and Data
+Access. Если в списке несколько `Smersh` от старых сборок, удалите лишние.
 
-**Вставляется не туда.**
-Текст уходит в приложение, которое было активным в момент вставки. Не
-переключайте окна, пока идёт распознавание (~1–3 с). Во время распознавания
-хоткей игнорируется.
+**Окно закрылось, приложения нет в Dock.**
+Так и задумано: в фоне только меню-бар. Откройте окно из меню `#` или из
+Finder/Spotlight.
 
-**Пустая расшифровка.**
-Говорите после стартового сигнала. Проверьте уровень микрофона. Тишина и музыка
-могут давать hallucinations — Smersh отфильтровывает типовые
-`[BLANK_AUDIO]`/«Субтитры создавал DimaTorzok».
+**Движок не запускается.**
+Посмотрите `~/.local/state/smersh/status.json` и лог. Проверьте, что
+`Contents/Helpers/smersh-daemon` на месте и подписан. `make check` покажет
+структуру бандла.
 
 **Приложение не запускается у друга.**
-Снимите quarantine (`xattr -dr com.apple.quarantine ...`), проверьте macOS 27+
-и Apple Silicon. Лог: `~/.local/state/smersh/smersh.log`.
-
-**Больше 10 МБ RSS.**
-В простое проверьте: `ps -o rss= -p $(pgrep -x smersh)`. Если рядом висят
-`smersh-rec`/`smersh-pb`/`whisper-cli` — это дочерние процессы, их память не
-считается и они завершаются сами. Резидентный процесс не должен превышать 10 МБ.
+Снимите quarantine, проверьте macOS 27+ и Apple Silicon. Лог:
+`~/.local/state/smersh/smersh.log`.
 
 ## Приватность
 
 Аудио пишется в `$TMPDIR`, распознаётся локально и удаляется после расшифровки.
-Никаких сетевых запросов во время работы нет. Текст не логируется по умолчанию.
-Буфер обмена восстанавливается полностью (все элементы и типы).
+Сетевых запросов во время работы нет. Текст не логируется по умолчанию.
+Буфер обмена при автовставке восстанавливается полностью.

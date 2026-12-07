@@ -4,7 +4,7 @@ APP   := $(ROOT)/dist/Smersh.app
 MODEL := $(ROOT)/vendor/models/ggml-large-v3-turbo-q5_0.bin
 PLIST := $(HOME)/Library/LaunchAgents/com.smersh.app.plist
 
-.PHONY: all app vendor model run install uninstall launchagent clean check
+.PHONY: all app vendor model icon run install uninstall launchagent clean check
 
 all: app
 
@@ -13,6 +13,9 @@ vendor:
 
 model: vendor
 	@$(ROOT)/scripts/model.sh
+
+icon:
+	@$(ROOT)/scripts/make-icon.sh
 
 app: vendor model
 	@$(ROOT)/scripts/build-app.sh

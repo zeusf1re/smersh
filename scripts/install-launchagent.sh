@@ -29,6 +29,8 @@ cat > "$PLIST" <<EOF
         <string>-g</string>
         <string>-a</string>
         <string>$escaped_app</string>
+        <string>--args</string>
+        <string>--background</string>
     </array>
     <key>RunAtLoad</key>
     <true/>

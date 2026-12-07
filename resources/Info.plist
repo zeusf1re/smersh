@@ -7,7 +7,9 @@
 	<key>CFBundleDisplayName</key>
 	<string>Smersh</string>
 	<key>CFBundleExecutable</key>
-	<string>smersh</string>
+	<string>Smersh</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
 	<string>com.smersh.app</string>
 	<key>CFBundleInfoDictionaryVersion</key>
@@ -17,15 +19,19 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0.0</string>
+	<string>1.1.0</string>
 	<key>CFBundleVersion</key>
-	<string>1</string>
+	<string>2</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>27.0</string>
+	<key>LSMultipleInstancesProhibited</key>
+	<true/>
 	<key>LSUIElement</key>
 	<true/>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+	<key>NSHumanReadableCopyright</key>
+	<string>Smersh — локальная голосовая диктовка</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Smersh записывает голос, чтобы распознать его локально на этом Mac. Аудио никуда не отправляется.</string>
 </dict>

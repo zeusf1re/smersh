@@ -1,9 +1,10 @@
 /*
- * Smersh — resident process.
+ * Smersh engine daemon.
  *
- * No AppKit, no Foundation. CoreFoundation run loop; the global hotkey lives in
- * a tiny Cocoa helper (WindowServer/Carbon), while capture, recognition and
- * pasteboard run in short-lived helpers. Resident RSS stays low.
+ * Launched and controlled by the SwiftUI GUI (Contents/MacOS/Smersh). It owns
+ * recording, whisper and pasteboard helpers, and reports its state through
+ * ~/.local/state/smersh/status.json. The GUI owns the global hotkey and sends
+ * SIGUSR2 for a toggle, SIGHUP to reload the config, SIGTERM to quit.
  */
 #include <CoreFoundation/CoreFoundation.h>
 
@@ -25,9 +26,8 @@ extern char **environ;
 
 static volatile sig_atomic_t g_test_toggle = 0;
 static volatile sig_atomic_t g_hotkey_pressed = 0;
+static volatile sig_atomic_t g_reload_config = 0;
 static CFRunLoopTimerRef g_housekeeping_timer = NULL;
-static pid_t g_hotkey_pid = -1;
-static double g_hotkey_retry_at = 0;
 
 static void on_toggle(void);
 
@@ -50,77 +50,48 @@ static double g_tr_started = 0;
 static char g_tr_out_path[SMERSH_PATH_MAX];
 static char g_tr_err_path[SMERSH_PATH_MAX];
 
-static bool hotkey_helper_path(char *dst, size_t cap) {
-    const char *env = getenv("SMERSH_HOTKEY_HELPER");
-    if (env != NULL && env[0] != '\0') {
-        snprintf(dst, cap, "%s", env);
-        return file_exists(dst);
+static const char *state_name(smersh_state state) {
+    switch (state) {
+    case STATE_RECORDING:
+        return "recording";
+    case STATE_TRANSCRIBING:
+        return "transcribing";
+    case STATE_IDLE:
+    default:
+        return "idle";
     }
-    snprintf(dst, cap, "%s/Helpers/smersh-hotkey", g_cfg.contents_dir);
-    return file_exists(dst);
 }
 
-static pid_t spawn_hotkey_helper(const char *helper) {
-    const char *argv[] = {helper, NULL};
-    posix_spawn_file_actions_t actions;
-    posix_spawn_file_actions_init(&actions);
-    posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
-    posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, "/dev/null", O_WRONLY, 0);
-    posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0);
-
-    pid_t pid = 0;
-    int rc = posix_spawn(&pid, helper, &actions, NULL, (char *const *)argv, environ);
-    posix_spawn_file_actions_destroy(&actions);
-    if (rc != 0) {
-        log_error("cannot start hotkey helper %s: %s", helper, strerror(rc));
-        return -1;
+static void status_write_named(const char *name) {
+    const char *home = getenv("HOME");
+    if (home == NULL || home[0] == '\0') {
+        return;
     }
-    return pid;
+    char path[SMERSH_PATH_MAX];
+    char tmp[SMERSH_PATH_MAX];
+    snprintf(path, sizeof(path), "%s/.local/state/smersh/status.json", home);
+    snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+
+    FILE *f = fopen(tmp, "w");
+    if (f == NULL) {
+        return;
+    }
+    fprintf(f, "{\"state\":\"%s\",\"pid\":%d,\"since\":%ld}\n", name, (int)getpid(),
+            (long)time(NULL));
+    if (fclose(f) != 0) {
+        unlink(tmp);
+        return;
+    }
+    rename(tmp, path);
 }
 
-static void hotkey_helper_spawn(void) {
-    if (g_hotkey_pid > 0) {
-        return;
-    }
-    double now = CFAbsoluteTimeGetCurrent();
-    if (now < g_hotkey_retry_at) {
-        return;
-    }
-    char helper[SMERSH_PATH_MAX];
-    if (!hotkey_helper_path(helper, sizeof(helper))) {
-        log_error("hotkey helper not found (expected %s/Helpers/smersh-hotkey)",
-                  g_cfg.contents_dir);
-        g_hotkey_retry_at = now + 30.0;
-        return;
-    }
-    pid_t pid = spawn_hotkey_helper(helper);
-    if (pid < 0) {
-        g_hotkey_retry_at = now + 10.0;
-        return;
-    }
-    g_hotkey_pid = pid;
-    log_info("hotkey helper started (pid %d)", (int)pid);
+static void status_write(void) {
+    status_write_named(state_name(g_state));
 }
 
-static void hotkey_helper_check(void) {
-    if (g_hotkey_pid > 0) {
-        int status = 0;
-        pid_t r = waitpid(g_hotkey_pid, &status, WNOHANG);
-        if (r == g_hotkey_pid) {
-            if (WIFEXITED(status)) {
-                log_warn("hotkey helper exited (code %d); will retry", WEXITSTATUS(status));
-            } else {
-                log_warn("hotkey helper terminated by signal; will retry");
-            }
-            g_hotkey_pid = -1;
-            g_hotkey_retry_at = CFAbsoluteTimeGetCurrent() + 5.0;
-        } else if (r < 0 && errno != EINTR) {
-            log_warn("waitpid(hotkey helper) failed: %s", strerror(errno));
-            g_hotkey_pid = -1;
-            g_hotkey_retry_at = CFAbsoluteTimeGetCurrent() + 5.0;
-        }
-    }
-    hotkey_helper_spawn();
+static void set_state(smersh_state state) {
+    g_state = state;
+    status_write();
 }
 
 
@@ -197,34 +168,6 @@ static void notify(const char *message) {
     snprintf(script, sizeof(script), "display notification \"%s\" with title \"Smersh\"", safe);
     const char *argv[] = {"/usr/bin/osascript", "-e", script, NULL};
     spawn_detached("/usr/bin/osascript", argv);
-}
-
-static void open_accessibility_settings(void) {
-    const char *url =
-        "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
-    const char *argv[] = {"/usr/bin/open", url, NULL};
-    spawn_detached("/usr/bin/open", argv);
-}
-
-static bool pasteboard_helper_path(char *dst, size_t cap);
-
-static void accessibility_check_at_startup(void) {
-    char helper[SMERSH_PATH_MAX];
-    if (!pasteboard_helper_path(helper, sizeof(helper))) {
-        log_warn("pasteboard helper not found; cannot check Accessibility");
-        return;
-    }
-    const char *argv[] = {helper, "ax", NULL};
-    int status = spawn_and_wait(helper, argv, 10);
-    int code = (status >= 0 && WIFEXITED(status)) ? WEXITSTATUS(status) : -1;
-    if (code == 0) {
-        log_info("accessibility: granted");
-        return;
-    }
-    log_warn("accessibility: NOT granted (paste will fall back to clipboard)");
-    if (getenv("SMERSH_NO_AX_PROMPT") == NULL) {
-        open_accessibility_settings();
-    }
 }
 
 static bool pasteboard_helper_path(char *dst, size_t cap) {
@@ -379,7 +322,7 @@ static bool start_transcription(void) {
 
     g_tr_pid = pid;
     g_tr_started = CFAbsoluteTimeGetCurrent();
-    g_state = STATE_TRANSCRIBING;
+    set_state(STATE_TRANSCRIBING);
     log_info("transcribing %s (lang=%s, pid %d)", g_wav_path, g_cfg.lang, (int)pid);
     return true;
 }
@@ -408,7 +351,7 @@ static void finish_transcription(int status) {
         play_sound("Basso");
         notify("Не удалось распознать речь. Подробности в логе.");
         transcription_cleanup();
-        g_state = STATE_IDLE;
+        set_state(STATE_IDLE);
         return;
     }
 
@@ -421,7 +364,7 @@ static void finish_transcription(int status) {
         play_sound("Basso");
         notify("Речь не распознана.");
         transcription_cleanup();
-        g_state = STATE_IDLE;
+        set_state(STATE_IDLE);
         return;
     }
 
@@ -438,7 +381,7 @@ static void finish_transcription(int status) {
     insert_text(text);
     free(text);
     transcription_cleanup();
-    g_state = STATE_IDLE;
+    set_state(STATE_IDLE);
 }
 
 static pid_t spawn_recorder(const char *helper, const char *path) {
@@ -492,7 +435,7 @@ static void start_recording(void) {
     g_rec_stopping = false;
     g_rec_stop_time = 0;
     g_stop_reason = "limit";
-    g_state = STATE_RECORDING;
+    set_state(STATE_RECORDING);
     log_info("recording started (helper pid %d)", (int)pid);
 }
 
@@ -540,7 +483,7 @@ static void finalize_recording(int status) {
             unlink(g_wav_path);
             g_wav_path[0] = '\0';
         }
-        g_state = STATE_IDLE;
+        set_state(STATE_IDLE);
         return;
     }
 
@@ -551,7 +494,7 @@ static void finalize_recording(int status) {
             unlink(g_wav_path);
             g_wav_path[0] = '\0';
         }
-        g_state = STATE_IDLE;
+        set_state(STATE_IDLE);
         return;
     }
 
@@ -559,7 +502,7 @@ static void finalize_recording(int status) {
     log_info("recording finished (%s): %.2f s", reason, seconds);
 
     if (!start_transcription()) {
-        g_state = STATE_IDLE;
+        set_state(STATE_IDLE);
     }
 }
 
@@ -594,6 +537,10 @@ static void on_signal(int sig) {
         g_hotkey_pressed = 1;
         return;
     }
+    if (sig == SIGHUP) {
+        g_reload_config = 1;
+        return;
+    }
     g_quit = 1;
     if (g_housekeeping_timer != NULL) {
         CFRunLoopTimerSetNextFireDate(g_housekeeping_timer, 0);
@@ -607,6 +554,17 @@ static void housekeeping(CFRunLoopTimerRef timer, void *info) {
         CFRunLoopStop(CFRunLoopGetMain());
         return;
     }
+    if (getppid() == 1) {
+        log_info("GUI parent exited; stopping daemon");
+        CFRunLoopStop(CFRunLoopGetMain());
+        return;
+    }
+    if (g_reload_config) {
+        g_reload_config = 0;
+        config_load();
+        log_info("config reloaded: lang=%s max_seconds=%d paste=%d sounds=%d threads=%d",
+                 g_cfg.lang, g_cfg.max_seconds, g_cfg.paste, g_cfg.sounds, g_cfg.threads);
+    }
     if (g_hotkey_pressed) {
         g_hotkey_pressed = 0;
         on_toggle();
@@ -615,7 +573,6 @@ static void housekeeping(CFRunLoopTimerRef timer, void *info) {
         g_test_toggle = 0;
         on_toggle();
     }
-    hotkey_helper_check();
     if (g_rec_pid > 0) {
         int status = 0;
         pid_t r = waitpid(g_rec_pid, &status, WNOHANG);
@@ -625,7 +582,7 @@ static void housekeeping(CFRunLoopTimerRef timer, void *info) {
             log_warn("waitpid(recorder) failed: %s", strerror(errno));
             kill(g_rec_pid, SIGTERM);
             g_rec_pid = -1;
-            g_state = STATE_IDLE;
+            set_state(STATE_IDLE);
         } else {
             double now = CFAbsoluteTimeGetCurrent();
             bool stuck_stop = g_rec_stopping && g_rec_stop_time > 0 &&
@@ -650,7 +607,7 @@ static void housekeeping(CFRunLoopTimerRef timer, void *info) {
         } else if (r < 0 && errno != EINTR) {
             log_warn("waitpid(whisper) failed: %s", strerror(errno));
             g_tr_pid = -1;
-            g_state = STATE_IDLE;
+            set_state(STATE_IDLE);
         } else if (CFAbsoluteTimeGetCurrent() - g_tr_started > 120.0) {
             log_error("transcription timed out, killing whisper");
             kill(g_tr_pid, SIGKILL);
@@ -678,7 +635,7 @@ int main(void) {
         log_warn("model not found; recognition will fail until the model is installed");
     }
 
-    accessibility_check_at_startup();
+    status_write();
 
     struct sigaction sa;
     memset(&sa, 0, sizeof(sa));
@@ -687,6 +644,7 @@ int main(void) {
     sigaction(SIGINT, &sa, NULL);
     sigaction(SIGUSR1, &sa, NULL);
     sigaction(SIGUSR2, &sa, NULL);
+    sigaction(SIGHUP, &sa, NULL);
     signal(SIGPIPE, SIG_IGN);
 
     CFRunLoopTimerContext ctx = {0};
@@ -694,18 +652,11 @@ int main(void) {
                                                 0.25, 0, 0, housekeeping, &ctx);
     CFRunLoopAddTimer(CFRunLoopGetMain(), g_housekeeping_timer, kCFRunLoopCommonModes);
 
-    hotkey_helper_spawn();
-
     log_info("ready");
     CFRunLoopRun();
 
     log_info("shutting down");
-    if (g_hotkey_pid > 0) {
-        kill(g_hotkey_pid, SIGTERM);
-        int status = 0;
-        waitpid(g_hotkey_pid, &status, 0);
-        g_hotkey_pid = -1;
-    }
+    status_write_named("stopped");
     if (g_rec_pid > 0) {
         kill(g_rec_pid, SIGTERM);
         int status = 0;

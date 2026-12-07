@@ -14,8 +14,8 @@ if [ -f "$PLIST" ]; then
     echo "uninstall: removed $PLIST"
 fi
 
-pkill -x smersh >/dev/null 2>&1 || true
-pkill -x smersh-hotkey >/dev/null 2>&1 || true
+pkill -x Smersh >/dev/null 2>&1 || true
+pkill -x smersh-daemon >/dev/null 2>&1 || true
 pkill -x smersh-rec >/dev/null 2>&1 || true
 pkill -x smersh-pb >/dev/null 2>&1 || true
 
