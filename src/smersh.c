@@ -1,12 +1,11 @@
 /*
  * Smersh — resident process.
  *
- * No AppKit, no Foundation. Carbon hotkey + CoreFoundation run loop.
- * Heavy work (capture, recognition, pasteboard) runs in short-lived helpers,
- * so the resident RSS stays low.
+ * No AppKit, no Foundation. CoreFoundation run loop; the global hotkey lives in
+ * a tiny Cocoa helper (WindowServer/Carbon), while capture, recognition and
+ * pasteboard run in short-lived helpers. Resident RSS stays low.
  */
 #include <CoreFoundation/CoreFoundation.h>
-#include <Carbon/Carbon.h>
 
 #include <errno.h>
 #include <fcntl.h>
@@ -25,8 +24,10 @@
 extern char **environ;
 
 static volatile sig_atomic_t g_test_toggle = 0;
+static volatile sig_atomic_t g_hotkey_pressed = 0;
 static CFRunLoopTimerRef g_housekeeping_timer = NULL;
-static EventHotKeyRef g_hotkey_ref = NULL;
+static pid_t g_hotkey_pid = -1;
+static double g_hotkey_retry_at = 0;
 
 static void on_toggle(void);
 
@@ -49,41 +50,79 @@ static double g_tr_started = 0;
 static char g_tr_out_path[SMERSH_PATH_MAX];
 static char g_tr_err_path[SMERSH_PATH_MAX];
 
-static OSStatus hotkey_handler(EventHandlerCallRef next, EventRef event, void *user_data) {
-    (void)next;
-    (void)event;
-    (void)user_data;
-    on_toggle();
-    return noErr;
+static bool hotkey_helper_path(char *dst, size_t cap) {
+    const char *env = getenv("SMERSH_HOTKEY_HELPER");
+    if (env != NULL && env[0] != '\0') {
+        snprintf(dst, cap, "%s", env);
+        return file_exists(dst);
+    }
+    snprintf(dst, cap, "%s/Helpers/smersh-hotkey", g_cfg.contents_dir);
+    return file_exists(dst);
 }
 
-static bool hotkey_register(void) {
-    EventTypeSpec spec = {kEventClassKeyboard, kEventHotKeyPressed};
-    OSStatus st = InstallApplicationEventHandler(hotkey_handler, 1, &spec, NULL, NULL);
-    if (st != noErr) {
-        log_error("InstallApplicationEventHandler failed: %d", (int)st);
-        return false;
+static pid_t spawn_hotkey_helper(const char *helper) {
+    const char *argv[] = {helper, NULL};
+    posix_spawn_file_actions_t actions;
+    posix_spawn_file_actions_init(&actions);
+    posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
+    posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, "/dev/null", O_WRONLY, 0);
+    posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0);
+
+    pid_t pid = 0;
+    int rc = posix_spawn(&pid, helper, &actions, NULL, (char *const *)argv, environ);
+    posix_spawn_file_actions_destroy(&actions);
+    if (rc != 0) {
+        log_error("cannot start hotkey helper %s: %s", helper, strerror(rc));
+        return -1;
     }
-    EventHotKeyID hotkey_id;
-    hotkey_id.signature = 'SMRH';
-    hotkey_id.id = 1;
-    st = RegisterEventHotKey(kVK_ANSI_R, cmdKey | optionKey, hotkey_id,
-                             GetApplicationEventTarget(), kEventHotKeyExclusive, &g_hotkey_ref);
-    if (st != noErr) {
-        log_error("RegisterEventHotKey failed: %d", (int)st);
-        g_hotkey_ref = NULL;
-        return false;
-    }
-    log_info("hotkey registered: Option+Command+R (keycode %d)", kVK_ANSI_R);
-    return true;
+    return pid;
 }
 
-static void hotkey_unregister(void) {
-    if (g_hotkey_ref != NULL) {
-        UnregisterEventHotKey(g_hotkey_ref);
-        g_hotkey_ref = NULL;
+static void hotkey_helper_spawn(void) {
+    if (g_hotkey_pid > 0) {
+        return;
     }
+    double now = CFAbsoluteTimeGetCurrent();
+    if (now < g_hotkey_retry_at) {
+        return;
+    }
+    char helper[SMERSH_PATH_MAX];
+    if (!hotkey_helper_path(helper, sizeof(helper))) {
+        log_error("hotkey helper not found (expected %s/Helpers/smersh-hotkey)",
+                  g_cfg.contents_dir);
+        g_hotkey_retry_at = now + 30.0;
+        return;
+    }
+    pid_t pid = spawn_hotkey_helper(helper);
+    if (pid < 0) {
+        g_hotkey_retry_at = now + 10.0;
+        return;
+    }
+    g_hotkey_pid = pid;
+    log_info("hotkey helper started (pid %d)", (int)pid);
 }
+
+static void hotkey_helper_check(void) {
+    if (g_hotkey_pid > 0) {
+        int status = 0;
+        pid_t r = waitpid(g_hotkey_pid, &status, WNOHANG);
+        if (r == g_hotkey_pid) {
+            if (WIFEXITED(status)) {
+                log_warn("hotkey helper exited (code %d); will retry", WEXITSTATUS(status));
+            } else {
+                log_warn("hotkey helper terminated by signal; will retry");
+            }
+            g_hotkey_pid = -1;
+            g_hotkey_retry_at = CFAbsoluteTimeGetCurrent() + 5.0;
+        } else if (r < 0 && errno != EINTR) {
+            log_warn("waitpid(hotkey helper) failed: %s", strerror(errno));
+            g_hotkey_pid = -1;
+            g_hotkey_retry_at = CFAbsoluteTimeGetCurrent() + 5.0;
+        }
+    }
+    hotkey_helper_spawn();
+}
+
 
 static volatile sig_atomic_t g_quit = 0;
 
@@ -551,6 +590,10 @@ static void on_signal(int sig) {
         g_test_toggle = 1;
         return;
     }
+    if (sig == SIGUSR2) {
+        g_hotkey_pressed = 1;
+        return;
+    }
     g_quit = 1;
     if (g_housekeeping_timer != NULL) {
         CFRunLoopTimerSetNextFireDate(g_housekeeping_timer, 0);
@@ -564,10 +607,15 @@ static void housekeeping(CFRunLoopTimerRef timer, void *info) {
         CFRunLoopStop(CFRunLoopGetMain());
         return;
     }
+    if (g_hotkey_pressed) {
+        g_hotkey_pressed = 0;
+        on_toggle();
+    }
     if (g_test_toggle) {
         g_test_toggle = 0;
         on_toggle();
     }
+    hotkey_helper_check();
     if (g_rec_pid > 0) {
         int status = 0;
         pid_t r = waitpid(g_rec_pid, &status, WNOHANG);
@@ -638,6 +686,7 @@ int main(void) {
     sigaction(SIGTERM, &sa, NULL);
     sigaction(SIGINT, &sa, NULL);
     sigaction(SIGUSR1, &sa, NULL);
+    sigaction(SIGUSR2, &sa, NULL);
     signal(SIGPIPE, SIG_IGN);
 
     CFRunLoopTimerContext ctx = {0};
@@ -645,13 +694,18 @@ int main(void) {
                                                 0.25, 0, 0, housekeeping, &ctx);
     CFRunLoopAddTimer(CFRunLoopGetMain(), g_housekeeping_timer, kCFRunLoopCommonModes);
 
-    hotkey_register();
+    hotkey_helper_spawn();
 
     log_info("ready");
     CFRunLoopRun();
 
     log_info("shutting down");
-    hotkey_unregister();
+    if (g_hotkey_pid > 0) {
+        kill(g_hotkey_pid, SIGTERM);
+        int status = 0;
+        waitpid(g_hotkey_pid, &status, 0);
+        g_hotkey_pid = -1;
+    }
     if (g_rec_pid > 0) {
         kill(g_rec_pid, SIGTERM);
         int status = 0;

@@ -47,7 +47,8 @@ wait_for_pid() {
 echo "== bundle =="
 if [ -d "$APP" ]; then ok "$APP"; else bad "missing $APP"; exit 1; fi
 for f in "Contents/Info.plist" "Contents/MacOS/smersh" "Contents/Helpers/smersh-rec" \
-         "Contents/Helpers/smersh-pb" "Contents/Helpers/whisper-cli" \
+         "Contents/Helpers/smersh-hotkey" "Contents/Helpers/smersh-pb" \
+         "Contents/Helpers/whisper-cli" \
          "Contents/Resources/models/ggml-large-v3-turbo-q5_0.bin"; do
     if [ -f "$APP/$f" ]; then ok "$f"; else bad "missing $f"; fi
 done
@@ -83,6 +84,7 @@ fi
 echo "== no absolute Homebrew paths =="
 abs_bad=0
 for bin in "$APP/Contents/MacOS/smersh" "$APP/Contents/Helpers/smersh-rec" \
+           "$APP/Contents/Helpers/smersh-hotkey" \
            "$APP/Contents/Helpers/smersh-pb" "$WHISPER" "$APP/Contents/Frameworks/"*.dylib; do
     if otool -L "$bin" 2>/dev/null | grep -Eq '(/opt/homebrew/|/usr/local/)'; then
         bad "absolute path in $bin"
@@ -129,6 +131,7 @@ fi
 
 echo "== idle process =="
 pkill -f "^${BIN}$" >/dev/null 2>&1 || true
+pkill -f "^${APP}/Contents/Helpers/smersh-hotkey$" >/dev/null 2>&1 || true
 sleep 0.5
 open -n --env SMERSH_NO_AX_PROMPT=1 "$APP" 2>/dev/null
 if PID="$(wait_for_pid "$BIN")"; then
@@ -142,13 +145,16 @@ if PID="$(wait_for_pid "$BIN")"; then
         else
             bad "idle RSS ${rss:-?} KB (> 10240 KB)"
         fi
-        helpers=$(pgrep -f 'smersh-(rec|pb)' | wc -l | tr -d ' ')
-        if [ "$helpers" = "0" ]; then ok "no helpers resident while idle"; else bad "$helpers helper(s) resident while idle"; fi
+        hk=$(pgrep -f "^${APP}/Contents/Helpers/smersh-hotkey$" | wc -l | tr -d ' ')
+        if [ "$hk" = "1" ]; then ok "hotkey helper running"; else bad "hotkey helper count: $hk"; fi
+        helpers=$(pgrep -f 'smersh-(rec|pb)|whisper-cli' | wc -l | tr -d ' ')
+        if [ "$helpers" = "0" ]; then ok "no recording/paste/whisper helpers while idle"; else bad "$helpers helper(s) resident while idle"; fi
     else
         bad "app exited during idle measurement"
     fi
     kill "$PID" 2>/dev/null || true
     wait "$PID" 2>/dev/null || true
+    pkill -f "^${APP}/Contents/Helpers/smersh-hotkey$" >/dev/null 2>&1 || true
     PID=""
 else
     bad "app did not start"

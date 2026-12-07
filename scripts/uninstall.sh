@@ -15,6 +15,9 @@ if [ -f "$PLIST" ]; then
 fi
 
 pkill -x smersh >/dev/null 2>&1 || true
+pkill -x smersh-hotkey >/dev/null 2>&1 || true
+pkill -x smersh-rec >/dev/null 2>&1 || true
+pkill -x smersh-pb >/dev/null 2>&1 || true
 
 if [ -d "$DEST" ]; then
     if [ -w "$DEST_DIR" ]; then
