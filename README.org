@@ -8,7 +8,7 @@ Smersh is a local voice dictation app for macOS. Press =⌥⌘R=, speak, press
 or subscriptions.
 
 #+ATTR_HTML: :width 720
-[[file:docs/screenshot.png]]
+[[file:docs/screenshot.png][Smersh settings window]]
 
 * Features
 - Menu bar app with a compact settings window; the Dock icon is shown only
