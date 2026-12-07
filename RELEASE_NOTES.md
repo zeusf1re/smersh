@@ -5,8 +5,10 @@
 
 ## Установка
 
-1. Скачайте `Smersh-1.1.0.zip` из Assets ниже.
-2. Распакуйте и перенесите `Smersh.app` в `/Applications`.
+1. Скачайте `Smersh-1.1.0.dmg` из Assets ниже (рекомендуется).
+   Альтернатива — `Smersh-1.1.0.zip`.
+2. DMG: откройте, перетащите `Smersh.app` на Applications, извлеките диск.
+   ZIP: распакуйте и перенесите `.app` в `/Applications`.
 3. Снимите quarantine:
    ```sh
    xattr -dr com.apple.quarantine /Applications/Smersh.app
@@ -18,6 +20,9 @@
 
 Требования: macOS 27+, Apple Silicon. Никаких зависимостей на машине
 пользователя нет — модель и whisper-cli уже внутри .app.
+
+Assets: `Smersh-1.1.0.dmg`, `Smersh-1.1.0.zip` и файлы `.sha256`. DMG —
+рекомендуемый вариант с перетаскиванием в Applications.
 
 Подробно: [INSTALL.txt](INSTALL.txt).
 

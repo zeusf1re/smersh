@@ -16,8 +16,10 @@ Raycast и интернет на машине пользователя не ну
 **Apple Silicon**.
 
 1. Откройте раздел **[Releases](../../releases/latest)** и скачайте
-   `Smersh-1.1.0.zip` (рядом лежит `Smersh-1.1.0.zip.sha256` для проверки).
-2. Распакуйте архив и перетащите `Smersh.app` в `/Applications`.
+   `Smersh-1.1.0.dmg` (рекомендуется) или `Smersh-1.1.0.zip`.
+   Рядом лежат `.sha256` для проверки.
+2. **DMG:** откройте образ, перетащите `Smersh.app` на иконку Applications,
+   извлеките диск (⌘E). **ZIP:** распакуйте и перетащите `.app` в Applications.
 3. Снимите quarantine:
    ```sh
    xattr -dr com.apple.quarantine /Applications/Smersh.app
@@ -36,7 +38,14 @@ Raycast и интернет на машине пользователя не ну
 6. Автозапуск (необязательно): **System Settings → General → Login Items →
    “+” → Applications/Smersh.app**.
 
+![Установка через DMG](docs/dmg.png)
+
 Подробный текстовый гайд: [INSTALL.txt](INSTALL.txt).
+
+**Почему DMG, а не PKG?** Smersh — самодостаточный `.app`; DMG даёт привычное
+перетаскивание в Applications и не требует пароля администратора. PKG нужен
+для системных компонентов, скриптов и MDM-развёртывания; для этой задачи он
+избыточен и добавляет лишние предупреждения Gatekeeper.
 
 ## Что внутри
 
@@ -111,19 +120,18 @@ git remote add origin git@github.com:USER/smersh.git
 git push -u origin master --tags
 ```
 
-Соберите release-архив (`.app` с моделью внутри) и загрузите его в GitHub
+Соберите release-артефакты (`.app` с моделью внутри) и загрузите их в GitHub
 Releases:
 
 ```sh
 make release
-# dist/Smersh-1.1.0.zip
-# dist/Smersh-1.1.0.zip.sha256
+# dist/Smersh-1.1.0.dmg + .dmg.sha256   (рекомендуется)
+# dist/Smersh-1.1.0.zip + .zip.sha256   (альтернатива)
 ```
 
 На GitHub: **Releases → Draft a new release**, тег `v1.1.0`, прикрепите
-`dist/Smersh-1.1.0.zip` и `...zip.sha256`, вставьте текст из
-[RELEASE_NOTES.md](RELEASE_NOTES.md). После публикации ссылка `Releases`
-в README начнёт вести на готовый архив.
+DMG, ZIP и оба `.sha256`, вставьте текст из [RELEASE_NOTES.md](RELEASE_NOTES.md).
+После публикации ссылка `Releases` в README начнёт вести на готовый архив.
 
 ## Первый запуск и разрешения
 
@@ -242,7 +250,8 @@ PURGE=1 make uninstall    # ещё конфиг и логи
 make app      # собрать dist/Smersh.app
 make run      # открыть приложение с окном
 make check    # автоматическая часть чек-листа (~40 c)
-make release  # dist/Smersh-<version>.zip + sha256 для GitHub Releases
+make release  # DMG + ZIP + sha256 для GitHub Releases
+make dmg      # только DMG-установщик
 make clean
 ```
 
