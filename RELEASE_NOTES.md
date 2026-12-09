@@ -1,7 +1,15 @@
-# Smersh 1.1.1
+# Smersh 1.1.2
 
-Maintenance release with an insertion-mode toggle in the menu bar, a CPU
-fallback for transcription, and better diagnostics for installation problems.
+Menu bar cleanup and the fixes from 1.1.1.
+
+## Menu bar
+
+- The insertion-mode item no longer shows a checkmark. Its label simply shows
+  the current mode: "Автовставка" or "Только в буфер".
+- Removed the restart-engine, copy-diagnostics, and open-log items from the
+  menu. They remain available in the settings window.
+- The menu now contains only the status, insertion mode, start/stop,
+  Open Smersh, and Quit.
 
 ## Fixes and improvements
 
@@ -15,8 +23,8 @@ fallback for transcription, and better diagnostics for installation problems.
 
 ## Installation
 
-1. Download `Smersh-1.1.1.dmg` from the assets below (recommended).
-   `Smersh-1.1.1.zip` is an alternative.
+1. Download `Smersh-1.1.2.dmg` from the assets below (recommended).
+   `Smersh-1.1.2.zip` is an alternative.
 2. Open the DMG, drag `Smersh.app` to Applications, and eject the image.
    For the ZIP, unzip it and move the app to Applications.
 3. If Gatekeeper blocks the ad-hoc signed build, right-click the app and

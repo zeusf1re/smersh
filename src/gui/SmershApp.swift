@@ -50,47 +50,21 @@ struct MenuContent: View {
 
     var body: some View {
         Text(model.statusText)
-            .font(.headline)
-        Text("⌥⌘R — начать или остановить")
-            .font(.caption)
-            .foregroundStyle(.secondary)
-
-        if let error = model.hotkeyError {
-            Text(error)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        }
-        if let error = model.lastError {
-            Text(error)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        }
 
         Divider()
 
-        if model.state == .stopped {
-            Button("Запустить движок") { model.startDaemon() }
-        } else {
-            Button(model.isRecording ? "Остановить диктовку" : "Начать диктовку") {
-                model.toggle()
-            }
-            .disabled(model.isTranscribing)
+        Button(model.config.paste != 0 ? "Автовставка" : "Только в буфер") {
+            model.setInsertionMode(model.config.paste == 0)
         }
 
-        Toggle(isOn: Binding(
-            get: { model.config.paste != 0 },
-            set: { model.setInsertionMode($0) }
-        )) {
-            Text(model.config.paste != 0 ? "Автовставка" : "Только в буфер")
+        Button(model.isRecording ? "Остановить диктовку" : "Начать диктовку") {
+            model.toggle()
         }
+        .disabled(model.isTranscribing)
+
+        Divider()
 
         Button("Открыть Smersh") { model.showWindow() }
-        Button("Перезапустить движок") { model.restartEngine() }
-        Button("Скопировать диагностику") { model.copyDiagnostics() }
-        Button("Открыть лог") { model.openLog() }
-
-        Divider()
-
         Button("Выход") { NSApp.terminate(nil) }
     }
 }

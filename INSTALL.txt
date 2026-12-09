@@ -15,14 +15,14 @@ Download
 --------
 Open the Releases section of the repository and download:
 
-    Smersh-1.1.1.dmg
+    Smersh-1.1.2.dmg
 
-The .dmg is the recommended installer. Smersh-1.1.1.zip is also available.
+The .dmg is the recommended installer. Smersh-1.1.2.zip is also available.
 Both have .sha256 checksums next to them.
 
 Install
 -------
-1. Open Smersh-1.1.1.dmg.
+1. Open Smersh-1.1.2.dmg.
 2. Drag Smersh.app onto the Applications folder.
 3. Eject the disk image (⌘E).
 4. If Gatekeeper rejects the ad-hoc signed build, right-click Smersh.app and
