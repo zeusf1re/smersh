@@ -41,6 +41,12 @@ $CC $OBJCFLAGS \
     -o "$BUILD/smersh-pb" \
     -framework Cocoa -framework ApplicationServices
 
+echo "build: compiling smersh-cli"
+# shellcheck disable=SC2086
+$CC $CFLAGS \
+    "$ROOT/src/cli.c" \
+    -o "$BUILD/smersh-cli"
+
 echo "build: compiling SwiftUI app"
 # shellcheck disable=SC2086
 $SWIFTC -O -parse-as-library -target arm64-apple-macosx27.0 -sdk "$SDK" \
@@ -71,6 +77,7 @@ install -m 755 "$BUILD/Smersh" "$APP/Contents/MacOS/Smersh"
 install -m 755 "$BUILD/smersh-daemon" "$APP/Contents/Helpers/smersh-daemon"
 install -m 755 "$BUILD/smersh-rec" "$APP/Contents/Helpers/smersh-rec"
 install -m 755 "$BUILD/smersh-pb" "$APP/Contents/Helpers/smersh-pb"
+install -m 755 "$BUILD/smersh-cli" "$APP/Contents/Helpers/smersh-cli"
 
 if [ -x "$VENDOR/whisper-cli" ]; then
     install -m 755 "$VENDOR/whisper-cli" "$APP/Contents/Helpers/whisper-cli"
