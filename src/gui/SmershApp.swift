@@ -21,10 +21,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.accessory)
         AppModel.shared.start()
         HotkeyManager.shared.start()
+        SelectionHotkey.shared.start()
         if AppModel.shared.runningFromDiskImage {
             let alert = NSAlert()
-            alert.messageText = "Move Smersh to Applications"
-            alert.informativeText = "Smersh is running from a disk image. Drag it to Applications and eject the image for reliable operation."
+            alert.messageText = AppModel.shared.t("Переместите Smersh в Applications")
+            alert.informativeText = AppModel.shared.t("Smersh запущен из DMG. Перетащите приложение в Applications.")
             alert.addButton(withTitle: "OK")
             alert.runModal()
         }
@@ -35,6 +36,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         HotkeyManager.shared.stop()
+        SelectionHotkey.shared.stop()
         AppModel.shared.shutdown()
     }
 
@@ -53,19 +55,19 @@ struct MenuContent: View {
 
         Divider()
 
-        Button(model.config.paste != 0 ? "Автовставка" : "Только в буфер") {
+        Button(model.t(model.config.paste != 0 ? "Автовставка" : "Только в буфер")) {
             model.setInsertionMode(model.config.paste == 0)
         }
 
-        Button(model.isRecording ? "Остановить диктовку" : "Начать диктовку") {
+        Button(model.t(model.isRecording ? "Остановить диктовку" : "Начать диктовку")) {
             model.toggle()
         }
         .disabled(model.isTranscribing)
 
         Divider()
 
-        Button("Открыть Smersh") { model.showWindow() }
-        Button("Выход") { NSApp.terminate(nil) }
+        Button(model.t("Открыть Smersh")) { model.showWindow() }
+        Button(model.t("Выход")) { NSApp.terminate(nil) }
     }
 }
 
