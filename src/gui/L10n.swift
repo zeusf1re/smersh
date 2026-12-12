@@ -64,6 +64,26 @@ enum L10n {
         "Распознавание": "Recognition",
         "локально, whisper.cpp": "local, whisper.cpp",
 
+        "Файлы": "Files",
+        "Транскрибируйте аудио и видео в TXT или SRT. Файлы не покидают этот Mac.":
+            "Transcribe audio and video into TXT or SRT. Files never leave this Mac.",
+        "Открыть транскрипцию…": "Open transcription…",
+        "Транскрипция файлов": "File transcription",
+        "Аудио и видео обрабатываются локально: wav, mp3, flac, ogg, m4a, mp4, mov.":
+            "Audio and video are processed locally: wav, mp3, flac, ogg, m4a, mp4, mov.",
+        "Перетащите файлы сюда": "Drop files here",
+        "Выбрать файлы…": "Choose files…",
+        "Формат": "Format",
+        "TXT и SRT": "TXT and SRT",
+        "Язык": "Language",
+        "Рядом с файлом": "Next to the file",
+        "Сбросить": "Reset",
+        "Отменить": "Cancel",
+        "Транскрибировать": "Transcribe",
+        "Очистить готовые": "Clear finished",
+        "Показать": "Show",
+        "Не найден smersh-cli в бандле.": "smersh-cli is missing from the bundle.",
+
         "Обновления": "Updates",
         "Проверять обновления автоматически": "Check for updates automatically",
         "Проверить обновления": "Check for updates",

@@ -139,6 +139,15 @@ struct SettingsView: View {
                 }
             }
 
+            Section(model.t("Файлы")) {
+                Text(model.t("Транскрибируйте аудио и видео в TXT или SRT. Файлы не покидают этот Mac."))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                Button(model.t("Открыть транскрипцию…")) {
+                    model.showTranscribeWindow()
+                }
+            }
+
             Section(model.t("Обновления")) {
                 Toggle(model.t("Проверять обновления автоматически"), isOn: Binding(
                     get: { model.config.updateCheck != 0 },

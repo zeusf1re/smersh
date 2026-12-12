@@ -394,6 +394,10 @@ final class AppModel: ObservableObject {
         }
     }
 
+    func showTranscribeWindow() {
+        TranscribeWindowController.shared.show()
+    }
+
     func showWindow() {
         SmershWindowController.shared.show()
     }
