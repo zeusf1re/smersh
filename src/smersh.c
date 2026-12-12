@@ -95,6 +95,32 @@ static void set_state(smersh_state state) {
     status_write();
 }
 
+static bool ui_is_russian(void) {
+    if (strcmp(g_cfg.ui_lang, "ru") == 0) {
+        return true;
+    }
+    if (strcmp(g_cfg.ui_lang, "en") == 0) {
+        return false;
+    }
+    bool russian = false;
+    CFArrayRef languages = CFLocaleCopyPreferredLanguages();
+    if (languages != NULL) {
+        if (CFArrayGetCount(languages) > 0) {
+            CFStringRef first = CFArrayGetValueAtIndex(languages, 0);
+            char buffer[32];
+            if (CFStringGetCString(first, buffer, sizeof(buffer), kCFStringEncodingUTF8)) {
+                russian = (strncmp(buffer, "ru", 2) == 0);
+            }
+        }
+        CFRelease(languages);
+    }
+    return russian;
+}
+
+static const char *tr(const char *russian, const char *english) {
+    return ui_is_russian() ? russian : english;
+}
+
 
 static volatile sig_atomic_t g_quit = 0;
 
@@ -187,7 +213,7 @@ static bool insert_text(const char *text) {
         log_error("pasteboard helper not found (expected %s/Helpers/smersh-pb)",
                   g_cfg.contents_dir);
         play_sound("Basso");
-        notify("Не найден помощник вставки в бандле.");
+        notify(tr("Не найден помощник вставки в бандле.", "Bundled paste helper not found."));
         return false;
     }
 
@@ -213,7 +239,7 @@ static bool insert_text(const char *text) {
     if (!write_text_file(path, payload, len)) {
         log_error("cannot write paste payload to %s", path);
         play_sound("Basso");
-        notify("Не удалось подготовить текст для вставки.");
+        notify(tr("Не удалось подготовить текст для вставки.", "Could not prepare text for insertion."));
         free(payload);
         return false;
     }
@@ -237,9 +263,9 @@ static bool insert_text(const char *text) {
         if (!do_paste) {
             play_sound("Glass");
             if (g_cfg.paste == 0) {
-                notify("Текст скопирован в буфер обмена (вставка отключена в конфиге).");
+                notify(tr("Текст скопирован в буфер обмена (вставка отключена в конфиге).", "Text copied to the clipboard (automatic paste is disabled in the config)."));
             } else {
-                notify("Текст в буфере обмена. Разрешите Smersh доступ к Accessibility и нажмите ⌘V.");
+                notify(tr("Текст в буфере обмена. Разрешите Smersh доступ к Accessibility и нажмите ⌘V.", "Text is on the clipboard. Grant Smersh Accessibility access and press ⌘V."));
             }
         }
         return true;
@@ -248,13 +274,13 @@ static bool insert_text(const char *text) {
     if (code == 3) {
         log_warn("accessibility missing at paste time; text left on clipboard");
         play_sound("Glass");
-        notify("Текст в буфере обмена. Разрешите Smersh доступ к Accessibility и нажмите ⌘V.");
+        notify(tr("Текст в буфере обмена. Разрешите Smersh доступ к Accessibility и нажмите ⌘V.", "Text is on the clipboard. Grant Smersh Accessibility access and press ⌘V."));
         return false;
     }
 
     log_error("insertion failed (helper exit %d)", code);
     play_sound("Basso");
-    notify("Не удалось вставить текст. Подробности в логе.");
+    notify(tr("Не удалось вставить текст. Подробности в логе.", "Could not insert text. See the log."));
     return false;
 }
 
@@ -280,12 +306,12 @@ static void transcription_cleanup(void) {
 static bool start_transcription(bool force_cpu) {
     if (g_cfg.whisper[0] == '\0' || !file_exists(g_cfg.whisper)) {
         log_error("whisper-cli not found");
-        notify("Не найден whisper-cli в бандле.");
+        notify(tr("Не найден whisper-cli в бандле.", "Bundled whisper-cli not found."));
         return false;
     }
     if (g_cfg.model[0] == '\0' || !file_exists(g_cfg.model)) {
         log_error("model not found");
-        notify("Не найдена модель whisper в бандле.");
+        notify(tr("Не найдена модель whisper в бандле.", "Bundled whisper model not found."));
         return false;
     }
     if (g_wav_path[0] == '\0') {
@@ -331,7 +357,7 @@ static bool start_transcription(bool force_cpu) {
     posix_spawn_file_actions_destroy(&actions);
     if (rc != 0) {
         log_error("cannot start whisper-cli: %s", strerror(rc));
-        notify("Не удалось запустить распознавание.");
+        notify(tr("Не удалось запустить распознавание.", "Could not start recognition."));
         transcription_cleanup();
         return false;
     }
@@ -378,7 +404,7 @@ static void finish_transcription(int status) {
         }
 
         play_sound("Basso");
-        notify("Не удалось распознать речь. Подробности в логе.");
+        notify(tr("Не удалось распознать речь. Подробности в логе.", "Could not recognize speech. See the log."));
         transcription_cleanup();
         set_state(STATE_IDLE);
         return;
@@ -391,7 +417,7 @@ static void finish_transcription(int status) {
         log_info("transcription finished in %.2f s: no speech", elapsed);
         free(text);
         play_sound("Basso");
-        notify("Речь не распознана.");
+        notify(tr("Речь не распознана.", "No speech recognized."));
         transcription_cleanup();
         set_state(STATE_IDLE);
         return;
@@ -507,7 +533,7 @@ static void finalize_recording(int status) {
         log_error("capture failed (%s); microphone permission?",
                   code == 3 ? "exit 3" : (code >= 0 ? "non-zero exit" : "signal"));
         play_sound("Basso");
-        notify("Не удалось записать звук. Проверьте доступ к микрофону.");
+        notify(tr("Не удалось записать звук. Проверьте доступ к микрофону.", "Could not capture audio. Check microphone access."));
         if (g_wav_path[0] != '\0') {
             unlink(g_wav_path);
             g_wav_path[0] = '\0';

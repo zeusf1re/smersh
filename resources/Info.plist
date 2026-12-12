@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleDevelopmentRegion</key>
-	<string>ru</string>
+	<string>en</string>
 	<key>CFBundleDisplayName</key>
 	<string>Smersh</string>
 	<key>CFBundleExecutable</key>
@@ -33,6 +33,6 @@
 	<key>NSHumanReadableCopyright</key>
 	<string>Smersh — локальная голосовая диктовка</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Smersh записывает голос, чтобы распознать его локально на этом Mac. Аудио никуда не отправляется.</string>
+	<string>Smersh records audio locally on this Mac to recognize speech. Audio is never sent anywhere.</string>
 </dict>
 </plist>

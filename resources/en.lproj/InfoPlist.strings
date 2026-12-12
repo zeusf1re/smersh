@@ -1,0 +1,2 @@
+"CFBundleDisplayName" = "Smersh";
+"NSMicrophoneUsageDescription" = "Smersh records audio locally on this Mac to recognize speech. Audio is never sent anywhere.";

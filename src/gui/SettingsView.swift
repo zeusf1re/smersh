@@ -23,12 +23,12 @@ struct SettingsView: View {
             if model.runningFromDiskImage || model.hasQuarantine {
                 Section {
                     if model.runningFromDiskImage {
-                        Label("Smersh запущен из DMG. Перетащите приложение в Applications.",
+                        Label(model.t("Smersh запущен из DMG. Перетащите приложение в Applications."),
                               systemImage: "exclamationmark.triangle")
                             .foregroundStyle(.secondary)
                     }
                     if model.hasQuarantine {
-                        Text("У приложения есть атрибут quarantine. Выполните:\nxattr -dr com.apple.quarantine \(Bundle.main.bundleURL.path)")
+                        Text(model.t("У приложения есть атрибут quarantine. Выполните:") + "\nxattr -dr com.apple.quarantine \(Bundle.main.bundleURL.path)")
                             .font(.footnote)
                             .textSelection(.enabled)
                     }
@@ -39,8 +39,8 @@ struct SettingsView: View {
                 header
             }
 
-            Section("Диктовка") {
-                LabeledContent("Горячая клавиша") {
+            Section(model.t("Диктовка")) {
+                LabeledContent(model.t("Горячая клавиша")) {
                     Text("⌥⌘R")
                         .font(.system(.body, design: .rounded).weight(.semibold))
                         .padding(.horizontal, 8)
@@ -48,39 +48,40 @@ struct SettingsView: View {
                         .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
                 }
 
-                Picker("Язык", selection: $model.config.lang) {
-                    Text("Русский").tag("ru")
+                Picker(model.t("Язык"), selection: $model.config.lang) {
+                    Text(model.t("Русский")).tag("ru")
                     Text("English").tag("en")
-                    Text("Определять автоматически").tag("auto")
+                    Text(model.t("Определять автоматически")).tag("auto")
                 }
 
                 Stepper(value: $model.config.maxSeconds, in: 1...600, step: 5) {
-                    Text("Максимальная длительность: \(model.config.maxSeconds) с")
+                    Text(String(format: model.t("Максимальная длительность: %d с"),
+                                model.config.maxSeconds))
                 }
             }
 
-            Section("Вставка") {
-                Picker("Режим", selection: pasteBinding) {
-                    Text("Только в буфер").tag(false)
-                    Text("Автовставка").tag(true)
+            Section(model.t("Вставка")) {
+                Picker(model.t("Режим"), selection: pasteBinding) {
+                    Text(model.t("Только в буфер")).tag(false)
+                    Text(model.t("Автовставка")).tag(true)
                 }
                 .pickerStyle(.segmented)
 
-                Text(pasteBinding.wrappedValue
+                Text(model.t(pasteBinding.wrappedValue
                      ? "Текст вставляется через Cmd+V. Нужно разрешение Accessibility."
-                     : "Текст остаётся в буфере обмена — нажмите ⌘V в нужном приложении.")
+                     : "Текст остаётся в буфере обмена — нажмите ⌘V в нужном приложении."))
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
 
-            Section("Разрешения") {
+            Section(model.t("Разрешения")) {
                 PermissionRow(
-                    title: "Микрофон",
+                    title: model.t("Микрофон"),
                     status: model.micStatusText,
                     granted: model.micGranted,
-                    primaryTitle: model.micAuthorization == .notDetermined ? "Запросить" : nil,
+                    primaryTitle: model.micAuthorization == .notDetermined ? model.t("Запросить") : nil,
                     primaryAction: { model.requestMicrophone() },
-                    secondaryTitle: "Настройки",
+                    secondaryTitle: model.t("Настройки"),
                     secondaryAction: { model.openMicrophoneSettings() }
                 )
 
@@ -89,27 +90,27 @@ struct SettingsView: View {
                     subtitle: "Device Control and Data Access",
                     status: model.axStatusText,
                     granted: model.axTrusted,
-                    primaryTitle: model.axTrusted ? nil : "Запросить",
+                    primaryTitle: model.axTrusted ? nil : model.t("Запросить"),
                     primaryAction: { model.requestAccessibility() },
-                    secondaryTitle: "Настройки",
+                    secondaryTitle: model.t("Настройки"),
                     secondaryAction: { model.openAccessibilitySettings() }
                 )
             }
 
-            Section("Звуки") {
-                Toggle("Звуковые сигналы старта и стопа", isOn: soundsBinding)
+            Section(model.t("Звуки")) {
+                Toggle(model.t("Звуковые сигналы старта и стопа"), isOn: soundsBinding)
             }
 
-            Section("Движок") {
+            Section(model.t("Движок")) {
                 HStack {
                     Image(systemName: model.daemonRunning ? "checkmark.circle" : "xmark.circle")
                         .foregroundStyle(.secondary)
-                    Text(model.daemonRunning ? "Запущен" : "Остановлен")
+                    Text(model.daemonRunning ? model.t("Запущен") : model.t("Остановлен"))
                     Spacer()
-                    Button("Перезапустить") { model.restartEngine() }
-                    Button("Открыть лог") { model.openLog() }
+                    Button(model.t("Перезапустить")) { model.restartEngine() }
+                    Button(model.t("Открыть лог")) { model.openLog() }
                 }
-                Button("Скопировать диагностику") { model.copyDiagnostics() }
+                Button(model.t("Скопировать диагностику")) { model.copyDiagnostics() }
                     .controlSize(.small)
 
                 if let error = model.lastError {
@@ -124,15 +125,23 @@ struct SettingsView: View {
                 }
             }
 
-            Section("Модель") {
-                LabeledContent("Файл", value: "ggml-large-v3-turbo-q5_0")
-                LabeledContent("Размер", value: "547 МБ")
-                LabeledContent("Распознавание", value: "локально, whisper.cpp")
+            Section(model.t("Модель")) {
+                LabeledContent(model.t("Файл"), value: "ggml-large-v3-turbo-q5_0")
+                LabeledContent(model.t("Размер"), value: model.t("547 МБ"))
+                LabeledContent(model.t("Распознавание"), value: model.t("локально, whisper.cpp"))
             }
 
-            Section("О программе") {
-                LabeledContent("Версия", value: model.version)
-                Text("Голос не отправляется в интернет. Всё работает на этом Mac.")
+            Section(model.t("Интерфейс")) {
+                Picker(model.t("Язык интерфейса"), selection: $model.config.uiLang) {
+                    Text(model.t("Системный")).tag("system")
+                    Text(model.t("Русский")).tag("ru")
+                    Text("English").tag("en")
+                }
+            }
+
+            Section(model.t("О программе")) {
+                LabeledContent(model.t("Версия"), value: model.version)
+                Text(model.t("Голос не отправляется в интернет. Всё работает на этом Mac."))
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }

@@ -1,0 +1,113 @@
+import Foundation
+
+enum L10n {
+    static func resolved(_ setting: String) -> String {
+        if setting == "ru" || setting == "en" {
+            return setting
+        }
+        let preferred = Locale.preferredLanguages.first ?? "en"
+        return preferred.lowercased().hasPrefix("ru") ? "ru" : "en"
+    }
+
+    static func t(_ russian: String, _ setting: String) -> String {
+        if resolved(setting) == "ru" {
+            return russian
+        }
+        return english[russian] ?? russian
+    }
+
+    static let english: [String: String] = [
+        "Системный": "System",
+        "Переместите Smersh в Applications": "Move Smersh to Applications",
+        "Интерфейс": "Interface",
+        "Язык интерфейса": "Interface language",
+
+        "Smersh запущен из DMG. Перетащите приложение в Applications.":
+            "Smersh is running from a disk image. Move it to Applications.",
+        "У приложения есть атрибут quarantine. Выполните:":
+            "The app has a quarantine attribute. Run:",
+
+        "Диктовка": "Dictation",
+        "Горячая клавиша": "Hotkey",
+        "Язык": "Language",
+        "Русский": "Russian",
+        "Определять автоматически": "Detect automatically",
+        "Максимальная длительность: %d с": "Maximum duration: %d s",
+
+        "Вставка": "Insertion",
+        "Режим": "Mode",
+        "Только в буфер": "Clipboard only",
+        "Автовставка": "Automatic paste",
+        "Текст вставляется через Cmd+V. Нужно разрешение Accessibility.":
+            "Text is inserted with Cmd+V. Accessibility permission is required.",
+        "Текст остаётся в буфере обмена — нажмите ⌘V в нужном приложении.":
+            "Text stays on the clipboard. Press ⌘V in the target app.",
+
+        "Разрешения": "Permissions",
+        "Микрофон": "Microphone",
+        "Запросить": "Request",
+        "Настройки": "Settings",
+        "Звуки": "Sounds",
+        "Звуковые сигналы старта и стопа": "Start and stop sounds",
+
+        "Движок": "Engine",
+        "Запущен": "Running",
+        "Остановлен": "Stopped",
+        "Перезапустить": "Restart",
+        "Открыть лог": "Open log",
+        "Скопировать диагностику": "Copy diagnostics",
+
+        "Модель": "Model",
+        "Файл": "File",
+        "Размер": "Size",
+        "547 МБ": "547 MB",
+        "Распознавание": "Recognition",
+        "локально, whisper.cpp": "local, whisper.cpp",
+
+        "О программе": "About",
+        "Версия": "Version",
+        "Голос не отправляется в интернет. Всё работает на этом Mac.":
+            "Audio never leaves this Mac.",
+
+        "Готов": "Ready",
+        "Идёт запись…": "Recording…",
+        "Распознаю…": "Transcribing…",
+        "Движок остановлен": "Engine stopped",
+
+        "Разрешён": "Allowed",
+        "Запрещён": "Denied",
+        "Ограничен": "Restricted",
+        "Не запрошен": "Not requested",
+        "Неизвестно": "Unknown",
+        "Не выдан": "Not granted",
+
+        "Не удалось сохранить конфиг: %@": "Could not save config: %@",
+        "Не найден движок: %@": "Engine not found: %@",
+        "Не удалось запустить движок: %@": "Could not start engine: %@",
+        "Движок не запущен": "Engine is not running",
+        "Не удалось открыть лог: %@": "Could not open log: %@",
+        "Диагностика скопирована в буфер обмена.": "Diagnostics copied to the clipboard.",
+
+        "Не удалось установить обработчик хоткея (%d)":
+            "Could not install hotkey handler (%d)",
+        "Хоткей ⌥⌘R занят другим приложением (%d)":
+            "The ⌥⌘R hotkey is taken by another app (%d)",
+
+        "Прочитать вслух": "Read aloud",
+        "Убрать лишние пробелы": "Clean whitespace",
+        "ВЕРХНИЙ РЕГИСТР": "UPPERCASE",
+        "нижний регистр": "lowercase",
+        "Обернуть в Markdown": "Wrap in Markdown",
+        "Скопировать как текст": "Copy as plain text",
+        "Не удалось запустить озвучивание.": "Could not start speech output.",
+        "Нет выделенного текста.": "No text is selected.",
+        "Для действий с выделением нужен Accessibility.": "Selection actions require Accessibility access.",
+        "Открыть настройки": "Open Settings",
+        "Отмена": "Cancel",
+
+        "Остановить диктовку": "Stop dictation",
+        "Начать диктовку": "Start dictation",
+        "Открыть Smersh": "Open Smersh",
+        "Выход": "Quit",
+    ]
+}

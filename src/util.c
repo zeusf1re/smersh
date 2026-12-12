@@ -339,6 +339,7 @@ void config_load(void) {
     g_cfg.paste = 1;
     g_cfg.sounds = 1;
     g_cfg.threads = 4;
+    snprintf(g_cfg.ui_lang, sizeof(g_cfg.ui_lang), "system");
     g_cfg.model[0] = '\0';
     g_cfg.whisper[0] = '\0';
 
@@ -377,6 +378,8 @@ void config_load(void) {
                 config_set_int(value, &g_cfg.sounds);
             } else if (strcmp(key, "threads") == 0) {
                 config_set_int(value, &g_cfg.threads);
+            } else if (strcmp(key, "ui_lang") == 0) {
+                snprintf(g_cfg.ui_lang, sizeof(g_cfg.ui_lang), "%s", value);
             } else if (strcmp(key, "model") == 0) {
                 snprintf(g_cfg.model, sizeof(g_cfg.model), "%s", value);
             } else if (strcmp(key, "whisper") == 0) {

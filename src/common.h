@@ -24,6 +24,7 @@ typedef struct {
     int paste;
     int sounds;
     int threads;
+    char ui_lang[16];
     char model[SMERSH_PATH_MAX];
     char whisper[SMERSH_PATH_MAX];
     char contents_dir[SMERSH_PATH_MAX]; /* .../Smersh.app/Contents */

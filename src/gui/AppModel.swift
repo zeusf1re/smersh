@@ -27,6 +27,7 @@ struct SmershConfig: Equatable {
     var paste = 1
     var sounds = 1
     var threads = 4
+    var uiLang = "system"
 }
 
 @MainActor
@@ -82,10 +83,10 @@ final class AppModel: ObservableObject {
 
     var statusText: String {
         switch state {
-        case .recording: return "Идёт запись…"
-        case .transcribing: return "Распознаю…"
-        case .idle: return "Готов"
-        case .stopped: return "Движок остановлен"
+        case .recording: return t("Идёт запись…")
+        case .transcribing: return t("Распознаю…")
+        case .idle: return t("Готов")
+        case .stopped: return t("Движок остановлен")
         }
     }
 
@@ -102,18 +103,22 @@ final class AppModel: ObservableObject {
 
     var micStatusText: String {
         switch micAuthorization {
-        case .authorized: return "Разрешён"
-        case .denied: return "Запрещён"
-        case .restricted: return "Ограничен"
-        case .notDetermined: return "Не запрошен"
-        @unknown default: return "Неизвестно"
+        case .authorized: return t("Разрешён")
+        case .denied: return t("Запрещён")
+        case .restricted: return t("Ограничен")
+        case .notDetermined: return t("Не запрошен")
+        @unknown default: return t("Неизвестно")
         }
     }
 
-    var axStatusText: String { axTrusted ? "Разрешён" : "Не выдан" }
+    var axStatusText: String { axTrusted ? t("Разрешён") : t("Не выдан") }
 
     var version: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.1.0"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.1.2"
+    }
+
+    func t(_ russian: String) -> String {
+        L10n.t(russian, config.uiLang)
     }
 
     private init() {}
@@ -148,6 +153,7 @@ final class AppModel: ObservableObject {
             case "paste": cfg.paste = Int(value) ?? cfg.paste
             case "sounds": cfg.sounds = Int(value) ?? cfg.sounds
             case "threads": cfg.threads = Int(value) ?? cfg.threads
+            case "ui_lang": cfg.uiLang = value
             default: break
             }
         }
@@ -174,13 +180,14 @@ final class AppModel: ObservableObject {
             paste=\(config.paste)
             sounds=\(config.sounds)
             threads=\(config.threads)
+            ui_lang=\(config.uiLang)
             """
             try text.write(to: configURL, atomically: true, encoding: .utf8)
             if let pid = daemonPid, Darwin.kill(pid, 0) == 0 {
                 Darwin.kill(pid, SIGHUP)
             }
         } catch {
-            lastError = "Не удалось сохранить конфиг: \(error.localizedDescription)"
+            lastError = String(format: t("Не удалось сохранить конфиг: %@"), error.localizedDescription)
         }
     }
 
@@ -198,7 +205,7 @@ final class AppModel: ObservableObject {
         }
         try? fileManager.removeItem(at: statusURL)
         guard fileManager.isExecutableFile(atPath: daemonURL.path) else {
-            lastError = "Не найден движок: \(daemonURL.path)"
+            lastError = String(format: t("Не найден движок: %@"), daemonURL.path)
             state = .stopped
             return
         }
@@ -214,7 +221,7 @@ final class AppModel: ObservableObject {
             lastError = nil
             state = .idle
         } catch {
-            lastError = "Не удалось запустить движок: \(error.localizedDescription)"
+            lastError = String(format: t("Не удалось запустить движок: %@"), error.localizedDescription)
             state = .stopped
         }
     }
@@ -258,7 +265,7 @@ final class AppModel: ObservableObject {
 
     private func sendToggle() {
         guard let pid = daemonPid, Darwin.kill(pid, 0) == 0 else {
-            lastError = "Движок не запущен"
+            lastError = t("Движок не запущен")
             return
         }
         Darwin.kill(pid, SIGUSR2)
@@ -376,7 +383,7 @@ final class AppModel: ObservableObject {
             }
             NSWorkspace.shared.open(logURL)
         } catch {
-            lastError = "Не удалось открыть лог: \(error.localizedDescription)"
+            lastError = String(format: t("Не удалось открыть лог: %@"), error.localizedDescription)
         }
     }
 
@@ -421,7 +428,7 @@ final class AppModel: ObservableObject {
         let text = lines.joined(separator: "\n")
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
-        lastError = "Диагностика скопирована в буфер обмена."
+        lastError = t("Диагностика скопирована в буфер обмена.")
     }
 
     private func logTail(lines count: Int) -> String {

@@ -32,7 +32,11 @@ final class HotkeyManager {
                                 buffer.count, buffer.baseAddress, userData, &handlerRef)
         }
         guard installStatus == noErr else {
-            report("Не удалось установить обработчик хоткея (\(installStatus))")
+            DispatchQueue.main.async {
+                AppModel.shared.hotkeyError = String(
+                    format: AppModel.shared.t("Не удалось установить обработчик хоткея (%d)"),
+                    installStatus)
+            }
             return
         }
 
@@ -45,7 +49,11 @@ final class HotkeyManager {
                                          &hotKeyRef)
         if status != noErr {
             hotKeyRef = nil
-            report("Хоткей ⌥⌘R занят другим приложением (\(status))")
+            DispatchQueue.main.async {
+                AppModel.shared.hotkeyError = String(
+                    format: AppModel.shared.t("Хоткей ⌥⌘R занят другим приложением (%d)"),
+                    status)
+            }
         }
     }
 
@@ -75,9 +83,4 @@ final class HotkeyManager {
         }
     }
 
-    private func report(_ message: String) {
-        DispatchQueue.main.async {
-            AppModel.shared.hotkeyError = message
-        }
-    }
 }

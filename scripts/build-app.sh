@@ -61,6 +61,11 @@ if [ ! -f "$ROOT/resources/AppIcon.icns" ]; then
     exit 1
 fi
 cp "$ROOT/resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
+for lproj in en ru; do
+    if [ -d "$ROOT/resources/$lproj.lproj" ]; then
+        cp -R "$ROOT/resources/$lproj.lproj" "$APP/Contents/Resources/$lproj.lproj"
+    fi
+done
 
 install -m 755 "$BUILD/Smersh" "$APP/Contents/MacOS/Smersh"
 install -m 755 "$BUILD/smersh-daemon" "$APP/Contents/Helpers/smersh-daemon"
