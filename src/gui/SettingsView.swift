@@ -139,6 +139,27 @@ struct SettingsView: View {
                 }
             }
 
+            Section(model.t("Обновления")) {
+                Toggle(model.t("Проверять обновления автоматически"), isOn: Binding(
+                    get: { model.config.updateCheck != 0 },
+                    set: { model.config.updateCheck = $0 ? 1 : 0 }
+                ))
+                HStack {
+                    Text(updateStatusText)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button(model.t("Проверить обновления")) {
+                        model.checkForUpdates(manual: true)
+                    }
+                    .disabled(model.updateState == .checking)
+                }
+                if case let .available(info) = model.updateState {
+                    Button(String(format: model.t("Открыть версию %@"), info.version)) {
+                        model.openUpdatePage()
+                    }
+                }
+            }
+
             Section(model.t("О программе")) {
                 LabeledContent(model.t("Версия"), value: model.version)
                 Text(model.t("Голос не отправляется в интернет. Всё работает на этом Mac."))
@@ -155,6 +176,17 @@ struct SettingsView: View {
             model.requestMicrophoneIfNeeded()
         }
         .frame(minWidth: 600, minHeight: 560)
+    }
+
+    private var updateStatusText: String {
+        switch model.updateState {
+        case .idle: return model.t("Проверка ещё не выполнялась.")
+        case .checking: return model.t("Проверяю…")
+        case .upToDate: return model.t("Установлена последняя версия.")
+        case let .available(info):
+            return String(format: model.t("Доступна версия %@."), info.version)
+        case let .failed(message): return message
+        }
     }
 
     private var header: some View {

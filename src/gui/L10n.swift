@@ -64,6 +64,16 @@ enum L10n {
         "Распознавание": "Recognition",
         "локально, whisper.cpp": "local, whisper.cpp",
 
+        "Обновления": "Updates",
+        "Проверять обновления автоматически": "Check for updates automatically",
+        "Проверить обновления": "Check for updates",
+        "Проверка ещё не выполнялась.": "No check has run yet.",
+        "Проверяю…": "Checking…",
+        "Установлена последняя версия.": "You are running the latest version.",
+        "Доступна версия %@.": "Version %@ is available.",
+        "Открыть версию %@": "Open version %@",
+        "Не удалось проверить обновления.": "Could not check for updates.",
+
         "О программе": "About",
         "Версия": "Version",
         "Голос не отправляется в интернет. Всё работает на этом Mac.":

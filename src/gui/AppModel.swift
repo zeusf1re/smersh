@@ -28,6 +28,7 @@ struct SmershConfig: Equatable {
     var sounds = 1
     var threads = 4
     var uiLang = "system"
+    var updateCheck = 1
 }
 
 @MainActor
@@ -40,6 +41,7 @@ final class AppModel: ObservableObject {
     @Published var axTrusted = false
     @Published var lastError: String?
     @Published var hotkeyError: String?
+    @Published var updateState: UpdateState = .idle
 
     private(set) var daemonPid: Int32?
     private var daemonProcess: Process?
@@ -128,6 +130,9 @@ final class AppModel: ObservableObject {
         refreshPermissions()
         startDaemon()
         startTimer()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            self?.checkForUpdates(manual: false)
+        }
     }
 
     func shutdown() {
@@ -154,6 +159,7 @@ final class AppModel: ObservableObject {
             case "sounds": cfg.sounds = Int(value) ?? cfg.sounds
             case "threads": cfg.threads = Int(value) ?? cfg.threads
             case "ui_lang": cfg.uiLang = value
+            case "update_check": cfg.updateCheck = Int(value) ?? cfg.updateCheck
             default: break
             }
         }
@@ -181,6 +187,7 @@ final class AppModel: ObservableObject {
             sounds=\(config.sounds)
             threads=\(config.threads)
             ui_lang=\(config.uiLang)
+            update_check=\(config.updateCheck)
             """
             try text.write(to: configURL, atomically: true, encoding: .utf8)
             if let pid = daemonPid, Darwin.kill(pid, 0) == 0 {
