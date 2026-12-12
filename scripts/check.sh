@@ -68,6 +68,14 @@ for backend in libggml-metal.so libggml-blas.so libggml-cpu-apple_m4.so; do
     if [ -f "$APP/Contents/Helpers/$backend" ]; then ok "Helpers/$backend"; else bad "missing $backend"; fi
 done
 
+echo "== localization =="
+dups="$(grep -oE '^[[:space:]]*"[^"]+":' "$ROOT/src/gui/L10n.swift" | sed -E 's/^[[:space:]]*//' | sort | uniq -d)"
+if [ -z "$dups" ]; then
+    ok "no duplicate localization keys"
+else
+    bad "duplicate localization keys: $dups"
+fi
+
 echo "== plist =="
 if plutil -lint "$APP/Contents/Info.plist" >/dev/null 2>&1; then ok "Info.plist is valid"; else bad "Info.plist invalid"; fi
 if [ "$(plutil -extract LSUIElement raw "$APP/Contents/Info.plist" 2>/dev/null)" = "true" ]; then

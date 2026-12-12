@@ -75,7 +75,6 @@ enum L10n {
         "Выбрать файлы…": "Choose files…",
         "Формат": "Format",
         "TXT и SRT": "TXT and SRT",
-        "Язык": "Language",
         "Рядом с файлом": "Next to the file",
         "Сбросить": "Reset",
         "Отменить": "Cancel",
