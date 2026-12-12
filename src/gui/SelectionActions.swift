@@ -200,6 +200,8 @@ final class SelectionPalette: NSObject {
         }
         target = NSWorkspace.shared.frontmostApplication
 
+        NSApp.activate(ignoringOtherApps: true)
+
         let menu = NSMenu()
         menu.addItem(item("Прочитать вслух", action: #selector(readAloud), key: "r"))
         menu.addItem(item("Убрать лишние пробелы", action: #selector(clean), key: "c"))

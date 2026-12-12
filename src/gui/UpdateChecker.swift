@@ -37,7 +37,7 @@ extension AppModel {
             DispatchQueue.main.async {
                 guard let self else { return }
                 if let error {
-                    self.updateState = .failed(error.localizedDescription)
+                    self.updateState = manual ? .failed(error.localizedDescription) : .idle
                     return
                 }
                 guard let data,

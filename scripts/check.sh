@@ -29,6 +29,9 @@ cleanup() {
     fi
     pkill -f "^${GUI}( |$)" >/dev/null 2>&1 || true
     pkill -f "^${DAEMON}( |$)" >/dev/null 2>&1 || true
+    # Also stop another installed copy, otherwise it owns the daemon and
+    # status file and the idle measurements below test the wrong instance.
+    pkill -f '/Smersh\.app/Contents/' >/dev/null 2>&1 || true
     rm -rf "$TMP"
 }
 trap cleanup EXIT
@@ -69,7 +72,7 @@ for backend in libggml-metal.so libggml-blas.so libggml-cpu-apple_m4.so; do
 done
 
 echo "== localization =="
-dups="$(grep -oE '^[[:space:]]*"[^"]+":' "$ROOT/src/gui/L10n.swift" | sed -E 's/^[[:space:]]*//' | sort | uniq -d)"
+dups="$(grep -oE '^[[:space:]]*"[^"]+":' "$ROOT/src/gui/L10n.swift" | sed -E 's/^[[:space:]]*//' | LC_ALL=C sort | LC_ALL=C uniq -d)"
 if [ -z "$dups" ]; then
     ok "no duplicate localization keys"
 else
@@ -177,6 +180,7 @@ fi
 echo "== idle process =="
 pkill -f "^${GUI}( |$)" >/dev/null 2>&1 || true
 pkill -f "^${DAEMON}( |$)" >/dev/null 2>&1 || true
+pkill -f '/Smersh\.app/Contents/' >/dev/null 2>&1 || true
 sleep 1
 # Launch the built binary directly: `open` would resolve the bundle id to
 # an installed copy in /Applications and test the wrong app.
