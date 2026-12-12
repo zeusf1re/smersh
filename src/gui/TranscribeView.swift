@@ -80,6 +80,9 @@ final class TranscribeModel: ObservableObject {
         cancelled = false
         error = nil
         isRunning = true
+        for index in items.indices where items[index].status == .failed {
+            items[index].status = .waiting
+        }
         runNext()
     }
 
@@ -94,9 +97,7 @@ final class TranscribeModel: ObservableObject {
             finish()
             return
         }
-        guard let index = items.firstIndex(where: {
-            $0.status == .waiting || $0.status == .failed
-        }) else {
+        guard let index = items.firstIndex(where: { $0.status == .waiting }) else {
             finish()
             return
         }
@@ -373,7 +374,7 @@ final class TranscribeWindowController: NSWindowController, NSWindowDelegate {
             backing: .buffered,
             defer: false
         )
-        window.title = "Transcribe"
+        window.title = AppModel.shared.t("Транскрипция файлов")
         window.isReleasedWhenClosed = false
         window.contentMinSize = NSSize(width: 620, height: 500)
         window.contentViewController = NSHostingController(

@@ -21,6 +21,12 @@
 #define SMERSH_CLI_VERSION "1.0"
 
 static char g_exe_dir[PATH_MAX];
+static volatile sig_atomic_t g_stopped = 0;
+
+static void on_stop(int signal_number) {
+    (void)signal_number;
+    g_stopped = 1;
+}
 
 static void die(const char *message) {
     fprintf(stderr, "smersh-cli: %s\n", message);
@@ -151,11 +157,24 @@ static int run_wait(char *const argv[], bool quiet_stdout) {
         fprintf(stderr, "smersh-cli: could not run %s: %s\n", argv[0], strerror(errno));
         _exit(127);
     }
+
     int status = 0;
-    while (waitpid(pid, &status, 0) < 0) {
-        if (errno != EINTR) {
+    for (;;) {
+        pid_t result = waitpid(pid, &status, WNOHANG);
+        if (result == pid) {
+            break;
+        }
+        if (result < 0 && errno != EINTR) {
             return -1;
         }
+        if (g_stopped) {
+            // Forward the cancellation to afconvert or whisper-cli.
+            kill(pid, SIGTERM);
+            kill(pid, SIGINT);
+            waitpid(pid, &status, 0);
+            return 130;
+        }
+        usleep(50 * 1000);
     }
     if (WIFEXITED(status)) {
         return WEXITSTATUS(status);
@@ -474,6 +493,8 @@ static int command_mode(const char *wanted) {
 }
 
 int main(int argc, char **argv) {
+    signal(SIGINT, on_stop);
+    signal(SIGTERM, on_stop);
     init_exe_dir();
 
     if (argc < 2) {
