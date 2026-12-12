@@ -170,7 +170,11 @@ echo "== idle process =="
 pkill -f "^${GUI}( |$)" >/dev/null 2>&1 || true
 pkill -f "^${DAEMON}( |$)" >/dev/null 2>&1 || true
 sleep 1
-open -g "$APP" --args --background 2>/dev/null
+# Launch the built binary directly: `open` would resolve the bundle id to
+# an installed copy in /Applications and test the wrong app.
+"$GUI" --background >/dev/null 2>&1 &
+GUI_JOB=$!
+disown "$GUI_JOB" 2>/dev/null || true
 if GUI_PID="$(wait_for_pid "$GUI")"; then
     ok "GUI started (pid $GUI_PID)"
     if DAEMON_PID="$(wait_for_pid "$DAEMON")"; then
