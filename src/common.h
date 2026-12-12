@@ -12,7 +12,7 @@
 #define SMERSH_PATH_MAX 4096
 #endif
 
-#define SMERSH_VERSION "1.1.2"
+#define SMERSH_VERSION "1.2.0"
 #define SMERSH_MODEL_NAME "ggml-large-v3-turbo-q5_0.bin"
 #define SMERSH_SAMPLE_RATE 16000
 #define SMERSH_CHANNELS 1

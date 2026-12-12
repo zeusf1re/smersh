@@ -15,14 +15,14 @@ Download
 --------
 Open the Releases section of the repository and download:
 
-    Smersh-1.1.2.dmg
+    Smersh-1.2.0.dmg
 
-The .dmg is the recommended installer. Smersh-1.1.2.zip is also available.
+The .dmg is the recommended installer. Smersh-1.2.0.zip is also available.
 Both have .sha256 checksums next to them.
 
 Install
 -------
-1. Open Smersh-1.1.2.dmg.
+1. Open Smersh-1.2.0.dmg.
 2. Drag Smersh.app onto the Applications folder.
 3. Eject the disk image (⌘E).
 4. If Gatekeeper rejects the ad-hoc signed build, right-click Smersh.app and
@@ -36,9 +36,9 @@ Permissions
 -----------
 - Microphone: required for recording. Grant it from the Smersh settings
   window or System Settings → Privacy & Security → Microphone.
-- Accessibility: required only for automatic paste. On macOS 27 it is under
-  Privacy & Security → Device Control and Data Access. Without it, transcripts
-  stay on the clipboard for a manual ⌘V.
+- Accessibility: required for automatic paste and for selection actions. On
+  macOS 27 it is under Privacy & Security → Device Control and Data Access.
+  Without it, transcripts stay on the clipboard for a manual ⌘V.
 
 Usage
 -----
@@ -48,6 +48,24 @@ Usage
 - Recordings shorter than 0.4 seconds are ignored. Recording stops at the
   configured limit.
 - The hotkey is ignored while transcription is running.
+- Select text and press ⌥⌘A to read it aloud, clean whitespace, change case,
+  wrap it in a Markdown code block, or copy it as plain text.
+- Open File transcription in the settings window to turn audio or video files
+  into TXT or SRT. Supported inputs: wav, mp3, flac, ogg, m4a, mp4, mov.
+- The interface language can follow the system or be set to Russian or English.
+- Updates are checked once a day; there is also a Check for updates button.
+  Nothing is downloaded automatically.
+
+Command line
+------------
+The app bundle includes smersh-cli for scripts and agents:
+
+    /Applications/Smersh.app/Contents/Helpers/smersh-cli transcribe FILE \
+        --lang ru --format both --out DIR
+    /Applications/Smersh.app/Contents/Helpers/smersh-cli status
+    /Applications/Smersh.app/Contents/Helpers/smersh-cli mode clipboard
+
+It runs without the GUI and without microphone permissions.
 
 Autostart
 ---------

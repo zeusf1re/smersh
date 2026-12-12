@@ -3,7 +3,8 @@
 #+OPTIONS: toc:nil
 
 Smersh is a local voice dictation app for macOS. Press =⌥⌘R=, speak, press
-=⌥⌘R= again. Recognition runs on-device with
+=⌥⌘R= again. It can also transcribe existing audio and video files, and it
+ships a small CLI for scripts and agents. Recognition runs on-device with
 [[https://github.com/ggerganov/whisper.cpp][whisper.cpp]] — no cloud, accounts,
 or subscriptions.
 
@@ -17,6 +18,14 @@ or subscriptions.
 - 16 kHz mono 16-bit capture; configurable duration limit.
 - Bundled whisper.cpp and the =ggml-large-v3-turbo-q5_0= model (~547 MB).
 - Automatic paste through Cmd+V or clipboard-only mode, switchable from the menu bar or settings window.
+- Russian and English interface, following the system language or a manual
+  choice.
+- Selection actions on =⌥⌘A=: read aloud, clean whitespace, change case, wrap
+  in Markdown, or copy as plain text.
+- File transcription from a separate window: drag and drop =wav=, =mp3=,
+  =flac=, =ogg=, =m4a=, =mp4=, or =mov= files and get =.txt= and =.srt=.
+- =smersh-cli= for file transcription, status, and insertion mode.
+- Automatic update check with a manual button in settings; no auto-download.
 - On-device only; no telemetry.
 
 * Requirements
@@ -27,7 +36,7 @@ or subscriptions.
 
 * Installation
 ** Prebuilt app
-1. Download =Smersh-1.1.2.dmg= from [[../../releases/latest][Releases]].
+1. Download =Smersh-1.2.0.dmg= from [[../../releases/latest][Releases]].
 2. Open the image and drag =Smersh.app= to =Applications=.
 3. Eject the image.
 4. If Gatekeeper rejects the ad-hoc signed build, right-click the app and
@@ -68,6 +77,38 @@ SMERSH_INSTALL_DIR=~/Applications make install
   automatically at the configured limit.
 - The hotkey is ignored while a transcription is in progress.
 
+** Selection actions
+Select text in any app and press =⌥⌘A=. The palette can read the selection
+aloud with the system voice, collapse whitespace, switch case, wrap the text
+in a Markdown code block, or copy it as plain text. These actions need
+Accessibility access; without it Smersh offers to open the settings.
+
+** File transcription
+Open *Smersh → File transcription* from the settings window, drop one or more
+files, choose TXT, SRT, or both, and press *Transcribe*. Video files are
+converted to 16 kHz mono audio with the system =afconvert= tool, so ffmpeg is
+not required. Results are written next to the source file unless another
+folder is chosen. Files are processed one at a time and can be cancelled.
+
+** Command line
+=smersh-cli= lives inside the app bundle and does not need the GUI:
+
+#+begin_src sh
+CLI=/Applications/Smersh.app/Contents/Helpers/smersh-cli
+$CLI transcribe talk.mp4 --lang ru --format both --out ~/Documents/notes
+$CLI status
+$CLI mode clipboard
+#+end_src
+
+=transcribe= accepts several files at once and prints the paths it wrote.
+=status= reports the engine state, and =mode= reads or changes automatic paste.
+Exit codes are 0 for success, 1 for a failed transcription, and 2 for usage
+errors. Add the helper to =PATH= with a symlink if you use it often:
+
+#+begin_src sh
+ln -s /Applications/Smersh.app/Contents/Helpers/smersh-cli /usr/local/bin/smersh-cli
+#+end_src
+
 * Configuration
 The configuration file is =~/.config/smersh/config=:
 
@@ -77,12 +118,16 @@ max_seconds=120
 paste=0
 sounds=1
 threads=4
+ui_lang=system
+update_check=1
 #+end_src
 
 - =paste=0= keeps transcripts on the clipboard; =paste=1= enables automatic
   paste.
 - =lang= accepts =ru=, =en=, or =auto=.
 - =max_seconds= is clamped to 1–600.
+- =ui_lang= accepts =system=, =ru=, or =en=.
+- =update_check=1= checks GitHub Releases once a day; set it to =0= to disable.
 
 The engine also honours =SMERSH_LANG=, =SMERSH_MODEL=, =SMERSH_WHISPER=, and
 =SMERSH_CONFIG=.
@@ -126,8 +171,8 @@ make check    # automated checks
 make release  # DMG and ZIP release assets
 #+end_src
 
-=make check= validates the bundle, icon, signature, dependencies, model, and
-bundled whisper.
+=make check= validates the bundle, icon, signature, dependencies, model,
+bundled whisper, ggml backends, and CLI.
 
 * Notes
 Smersh requires macOS 27 and Apple Silicon. The app is ad-hoc signed and not
