@@ -77,6 +77,9 @@ static void init_exe_dir(void) {
     char copy[PATH_MAX];
     snprintf(copy, sizeof(copy), "%s", resolved);
     snprintf(g_exe_dir, sizeof(g_exe_dir), "%s", dirname(copy));
+
+    // ggml loads backend plugins from this executable's directory,
+    // which is why libggml-*.so live next to whisper-cli.
 }
 
 static const char *whisper_path(void) {

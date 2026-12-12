@@ -55,13 +55,17 @@ echo "== bundle =="
 if [ -d "$APP" ]; then ok "$APP"; else bad "missing $APP"; exit 1; fi
 for f in "Contents/Info.plist" "Contents/MacOS/Smersh" \
          "Contents/Helpers/smersh-daemon" "Contents/Helpers/smersh-rec" \
-         "Contents/Helpers/smersh-pb" "Contents/Helpers/whisper-cli" \
+         "Contents/Helpers/smersh-pb" "Contents/Helpers/smersh-cli" \
+         "Contents/Helpers/whisper-cli" \
          "Contents/Resources/AppIcon.icns" \
          "Contents/Resources/models/ggml-large-v3-turbo-q5_0.bin"; do
     if [ -f "$APP/$f" ]; then ok "$f"; else bad "missing $f"; fi
 done
 for lib in libwhisper.1.dylib libggml.0.dylib libggml-base.0.dylib libomp.dylib; do
     if [ -f "$APP/Contents/Frameworks/$lib" ]; then ok "Frameworks/$lib"; else bad "missing $lib"; fi
+done
+for backend in libggml-metal.so libggml-blas.so libggml-cpu-apple_m4.so; do
+    if [ -f "$APP/Contents/Helpers/$backend" ]; then ok "Helpers/$backend"; else bad "missing $backend"; fi
 done
 
 echo "== plist =="
@@ -102,7 +106,9 @@ fi
 echo "== no absolute Homebrew paths =="
 abs_bad=0
 for bin in "$GUI" "$DAEMON" "$APP/Contents/Helpers/smersh-rec" \
-           "$APP/Contents/Helpers/smersh-pb" "$WHISPER" "$APP/Contents/Frameworks/"*.dylib; do
+           "$APP/Contents/Helpers/smersh-pb" "$APP/Contents/Helpers/smersh-cli" \
+           "$WHISPER" "$APP/Contents/Helpers/"*.so \
+           "$APP/Contents/Frameworks/"*.dylib; do
     if otool -L "$bin" 2>/dev/null | grep -Eq '(/opt/homebrew/|/usr/local/)'; then
         bad "absolute path in $bin"
         abs_bad=1

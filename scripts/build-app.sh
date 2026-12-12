@@ -89,6 +89,12 @@ if [ -x "$VENDOR/whisper-cli" ]; then
         cp -L "$VENDOR/$lib" "$APP/Contents/Frameworks/$lib"
         chmod u+w "$APP/Contents/Frameworks/$lib"
     done
+    # ggml discovers backend plugins in the whisper-cli directory.
+    for backend in "$VENDOR"/backends/libggml-*.so; do
+        [ -f "$backend" ] || continue
+        cp -L "$backend" "$APP/Contents/Helpers/$(basename "$backend")"
+        chmod u+w "$APP/Contents/Helpers/$(basename "$backend")"
+    done
 else
     echo "build: WARNING: vendor/whisper-cli missing; app will use Homebrew if available" >&2
 fi
@@ -137,6 +143,11 @@ if [ -f "$APP/Contents/Helpers/whisper-cli" ]; then
         install_name_tool -id "@rpath/$lib" "$f"
         rewrite_deps "$f" "loader_path"
     done
+    for f in "$APP/Contents/Helpers/"*.so; do
+        [ -f "$f" ] || continue
+        # Backends live beside whisper-cli, one level above Frameworks.
+        rewrite_deps "$f" "loader_path/../Frameworks"
+    done
 fi
 
 # ---------------------------------------------------------------------------
@@ -152,7 +163,8 @@ check_binary() {
 }
 for bin in "$APP/Contents/MacOS/Smersh" "$APP/Contents/Helpers/smersh-daemon" \
            "$APP/Contents/Helpers/smersh-rec" "$APP/Contents/Helpers/smersh-pb" \
-           "$APP/Contents/Helpers/whisper-cli" "$APP/Contents/Frameworks/"*.dylib; do
+           "$APP/Contents/Helpers/whisper-cli" "$APP/Contents/Helpers/"*.so \
+           "$APP/Contents/Frameworks/"*.dylib; do
     [ -f "$bin" ] && check_binary "$bin"
 done
 
@@ -161,7 +173,8 @@ done
 # rebuild macOS may ask for microphone/accessibility permissions again.
 # ---------------------------------------------------------------------------
 echo "build: signing (ad-hoc)"
-for f in "$APP/Contents/Frameworks/"*.dylib "$APP/Contents/Helpers/whisper-cli" \
+for f in "$APP/Contents/Frameworks/"*.dylib "$APP/Contents/Helpers/"*.so \
+         "$APP/Contents/Helpers/whisper-cli" \
          "$APP/Contents/Helpers/smersh-daemon" "$APP/Contents/Helpers/smersh-rec" \
          "$APP/Contents/Helpers/smersh-pb" "$APP/Contents/MacOS/Smersh"; do
     [ -f "$f" ] || continue
