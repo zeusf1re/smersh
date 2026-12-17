@@ -75,15 +75,32 @@ final class SelectionService {
               let focused = focusedValue else {
             return nil
         }
-        let element = focused as! AXUIElement
-        var selectedValue: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, kAXSelectedTextAttribute as CFString,
-                                            &selectedValue) == .success,
-              let text = selectedValue as? String,
-              !text.isEmpty else {
-            return nil
+        var element = focused as! AXUIElement
+        // Web views and embedded editors often expose the selection on an
+        // ancestor (web area) rather than on the focused element itself.
+        for _ in 0..<8 {
+            var selectedValue: CFTypeRef?
+            if AXUIElementCopyAttributeValue(element, kAXSelectedTextAttribute as CFString,
+                                             &selectedValue) == .success,
+               let text = selectedValue as? String,
+               !text.isEmpty {
+                return text
+            }
+            var parentValue: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(element, kAXParentAttribute as CFString,
+                                                &parentValue) == .success,
+                  let parent = parentValue else {
+                break
+            }
+            element = parent as! AXUIElement
         }
-        return text
+        return nil
+    }
+
+    private func enableEnhancedAccessibility(for target: NSRunningApplication) {
+        let app = AXUIElementCreateApplication(target.processIdentifier)
+        AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+        AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
     }
 
     func selectedText(completion: @escaping (String?) -> Void) {
@@ -99,19 +116,54 @@ final class SelectionService {
         let saved = snapshot()
         let before = pasteboard.changeCount
         sendKey(8, flags: .maskCommand) /* C */
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
-            let changed = self.pasteboard.changeCount != before
-            let text = changed ? self.pasteboard.string(forType: .string) : nil
-            self.restore(saved)
-            completion(text?.trimmingCharacters(in: .whitespacesAndNewlines))
+        let deadline = Date().addingTimeInterval(1.0)
+        pollClipboard(before: before, saved: saved, deadline: deadline, completion: completion)
+    }
+
+    private func pollClipboard(before: Int, saved: Snapshot, deadline: Date,
+                               completion: @escaping (String?) -> Void) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { [weak self] in
+            guard let self else { return }
+            if self.pasteboard.changeCount != before {
+                // Give Chromium/CEF a moment to finish writing the plain text.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
+                    let text = self.pasteboard.string(forType: .string)
+                    self.restore(saved)
+                    completion(text?.trimmingCharacters(in: .whitespacesAndNewlines))
+                }
+                return
+            }
+            if Date() < deadline {
+                self.pollClipboard(before: before, saved: saved, deadline: deadline,
+                                   completion: completion)
+            } else {
+                self.restore(saved)
+                completion(nil)
+            }
         }
     }
 
-    func perform(_ action: SelectionAction, target: NSRunningApplication?) {
-        if let target {
-            target.activate(options: [.activateIgnoringOtherApps])
+    private func activateAndWait(_ target: NSRunningApplication?, completion: @escaping () -> Void) {
+        guard let target else {
+            completion()
+            return
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+        enableEnhancedAccessibility(for: target)
+        target.activate(options: [.activateIgnoringOtherApps])
+        let deadline = Date().addingTimeInterval(0.8)
+        func poll() {
+            if NSWorkspace.shared.frontmostApplication?.processIdentifier == target.processIdentifier ||
+               Date() >= deadline {
+                completion()
+                return
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.04, execute: poll)
+        }
+        poll()
+    }
+
+    func perform(_ action: SelectionAction, target: NSRunningApplication?) {
+        activateAndWait(target) {
             self.selectedText { text in
                 guard let text, !text.isEmpty else {
                     self.showNoSelection()
@@ -233,31 +285,39 @@ final class SelectionPalette: NSObject {
 final class SelectionHotkey {
     static let shared = SelectionHotkey()
 
+    private static let signature: OSType = 0x534D5248
+    private static let identifier: UInt32 = 2
+
     private var hotKeyRef: EventHotKeyRef?
     private var handlerRef: EventHandlerRef?
+    private var keyDown = false
 
     private init() {}
 
-    private static let callback: EventHandlerProcPtr = { _, _, userData in
+    private static let callback: EventHandlerProcPtr = { _, event, userData in
         guard let userData else { return noErr }
         let manager = Unmanaged<SelectionHotkey>.fromOpaque(userData).takeUnretainedValue()
-        manager.fire()
-        return noErr
+        return manager.handle(event) ? noErr : OSStatus(eventNotHandledErr)
     }
 
     func start() {
         guard hotKeyRef == nil else { return }
 
-        let spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard),
-                                 eventKind: UInt32(kEventHotKeyPressed))
+        let spec = [
+            EventTypeSpec(eventClass: OSType(kEventClassKeyboard),
+                          eventKind: UInt32(kEventHotKeyPressed)),
+            EventTypeSpec(eventClass: OSType(kEventClassKeyboard),
+                          eventKind: UInt32(kEventHotKeyReleased)),
+        ]
         let userData = Unmanaged.passUnretained(self).toOpaque()
-        let installStatus = withUnsafePointer(to: spec) { pointer in
+        let installStatus = spec.withUnsafeBufferPointer { buffer in
             InstallEventHandler(GetApplicationEventTarget(), SelectionHotkey.callback,
-                                1, pointer, userData, &handlerRef)
+                                buffer.count, buffer.baseAddress, userData, &handlerRef)
         }
         guard installStatus == noErr else { return }
 
-        let hotKeyID = EventHotKeyID(signature: OSType(0x534D5248), id: 2)
+        let hotKeyID = EventHotKeyID(signature: SelectionHotkey.signature,
+                                     id: SelectionHotkey.identifier)
         let status = RegisterEventHotKey(UInt32(kVK_ANSI_A),
                                          UInt32(cmdKey | optionKey),
                                          hotKeyID,
@@ -278,11 +338,34 @@ final class SelectionHotkey {
         }
         hotKeyRef = nil
         handlerRef = nil
+        keyDown = false
     }
 
-    private func fire() {
-        DispatchQueue.main.async {
-            SelectionPalette.shared.show()
+    private func handle(_ event: EventRef?) -> Bool {
+        guard let event else { return false }
+        var hotKeyID = EventHotKeyID()
+        let status = GetEventParameter(event,
+                                       EventParamName(kEventParamDirectObject),
+                                       EventParamType(typeEventHotKeyID),
+                                       nil,
+                                       MemoryLayout<EventHotKeyID>.size,
+                                       nil,
+                                       &hotKeyID)
+        guard status == noErr,
+              hotKeyID.signature == SelectionHotkey.signature,
+              hotKeyID.id == SelectionHotkey.identifier else {
+            return false
         }
+        let kind = GetEventKind(event)
+        if kind == UInt32(kEventHotKeyPressed) {
+            guard !keyDown else { return true }
+            keyDown = true
+            DispatchQueue.main.async {
+                SelectionPalette.shared.show()
+            }
+        } else if kind == UInt32(kEventHotKeyReleased) {
+            keyDown = false
+        }
+        return true
     }
 }

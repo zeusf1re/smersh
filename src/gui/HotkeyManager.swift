@@ -4,6 +4,9 @@ import Carbon
 final class HotkeyManager {
     static let shared = HotkeyManager()
 
+    private static let signature: OSType = 0x534D5248
+    private static let identifier: UInt32 = 1
+
     private var hotKeyRef: EventHotKeyRef?
     private var handlerRef: EventHandlerRef?
     private var keyDown = false
@@ -13,8 +16,7 @@ final class HotkeyManager {
     private static let callback: EventHandlerProcPtr = { _, event, userData in
         guard let userData else { return noErr }
         let manager = Unmanaged<HotkeyManager>.fromOpaque(userData).takeUnretainedValue()
-        manager.handle(event)
-        return noErr
+        return manager.handle(event) ? noErr : OSStatus(eventNotHandledErr)
     }
 
     func start() {
@@ -40,7 +42,8 @@ final class HotkeyManager {
             return
         }
 
-        let hotKeyID = EventHotKeyID(signature: OSType(0x534D5248), id: 1)
+        let hotKeyID = EventHotKeyID(signature: HotkeyManager.signature,
+                                     id: HotkeyManager.identifier)
         let status = RegisterEventHotKey(UInt32(kVK_ANSI_R),
                                          UInt32(cmdKey | optionKey),
                                          hotKeyID,
@@ -57,6 +60,20 @@ final class HotkeyManager {
         }
     }
 
+    private func eventBelongsToUs(_ event: EventRef) -> Bool {
+        var hotKeyID = EventHotKeyID()
+        let status = GetEventParameter(event,
+                                       EventParamName(kEventParamDirectObject),
+                                       EventParamType(typeEventHotKeyID),
+                                       nil,
+                                       MemoryLayout<EventHotKeyID>.size,
+                                       nil,
+                                       &hotKeyID)
+        return status == noErr &&
+               hotKeyID.signature == HotkeyManager.signature &&
+               hotKeyID.id == HotkeyManager.identifier
+    }
+
     func stop() {
         if let hotKeyRef {
             UnregisterEventHotKey(hotKeyRef)
@@ -69,11 +86,11 @@ final class HotkeyManager {
         keyDown = false
     }
 
-    private func handle(_ event: EventRef?) {
-        guard let event else { return }
+    private func handle(_ event: EventRef?) -> Bool {
+        guard let event, eventBelongsToUs(event) else { return false }
         let kind = GetEventKind(event)
         if kind == UInt32(kEventHotKeyPressed) {
-            guard !keyDown else { return }
+            guard !keyDown else { return true }
             keyDown = true
             DispatchQueue.main.async {
                 AppModel.shared.handleHotkey()
@@ -81,6 +98,7 @@ final class HotkeyManager {
         } else if kind == UInt32(kEventHotKeyReleased) {
             keyDown = false
         }
+        return true
     }
 
 }
