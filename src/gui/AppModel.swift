@@ -361,11 +361,35 @@ final class AppModel: ObservableObject {
     }
 
     func requestAccessibility() {
-        let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
-        let options = [key: true] as CFDictionary
-        _ = AXIsProcessTrustedWithOptions(options)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
-            self?.refreshPermissions()
+        // Ad-hoc signatures change on every build, so macOS keeps an old,
+        // stale entry in the Accessibility list. That entry has a dead icon
+        // and its toggle does nothing, and requesting access again does not
+        // refresh it. Remove the stale entry for this bundle id first.
+        if !AXIsProcessTrusted() {
+            resetStaleAccessibilityEntry()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+            let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+            let options = [key: true] as CFDictionary
+            _ = AXIsProcessTrustedWithOptions(options)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                self?.refreshPermissions()
+            }
+        }
+    }
+
+    private func resetStaleAccessibilityEntry() {
+        guard let bundleID = Bundle.main.bundleIdentifier else { return }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")
+        process.arguments = ["reset", "Accessibility", bundleID]
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        do {
+            try process.run()
+            process.waitUntilExit()
+        } catch {
+            lastError = error.localizedDescription
         }
     }
 

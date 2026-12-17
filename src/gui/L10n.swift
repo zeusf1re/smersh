@@ -132,6 +132,8 @@ enum L10n {
         "Нет выделенного текста.": "No text is selected.",
         "Для действий с выделением нужен Accessibility.": "Selection actions require Accessibility access.",
         "Открыть настройки": "Open Settings",
+        "После обновления нажмите «Запросить»: Smersh сам удалит устаревшую запись Accessibility и запросит доступ заново.":
+            "After an update press Request: Smersh removes the stale Accessibility entry and asks for access again.",
         "Отмена": "Cancel",
 
         "Остановить диктовку": "Stop dictation",

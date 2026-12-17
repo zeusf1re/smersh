@@ -95,6 +95,11 @@ struct SettingsView: View {
                     secondaryTitle: model.t("Настройки"),
                     secondaryAction: { model.openAccessibilitySettings() }
                 )
+                if !model.axTrusted {
+                    Text(model.t("После обновления нажмите «Запросить»: Smersh сам удалит устаревшую запись Accessibility и запросит доступ заново."))
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
             }
 
             Section(model.t("Звуки")) {
