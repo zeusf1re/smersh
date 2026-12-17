@@ -36,7 +36,7 @@ or subscriptions.
 
 * Installation
 ** Prebuilt app
-1. Download =Smersh-1.2.0.dmg= from [[../../releases/latest][Releases]].
+1. Download =Smersh-1.2.1.dmg= from [[../../releases/latest][Releases]].
 2. Open the image and drag =Smersh.app= to =Applications=.
 3. Eject the image.
 4. If Gatekeeper rejects the ad-hoc signed build, right-click the app and
@@ -152,7 +152,9 @@ automatically; =NO_LAUNCH_AGENT=1 make install= skips it.
 - *Text stays on the clipboard:* the app is in clipboard-only mode, or
   Accessibility has not been granted.
 - *Permissions after a rebuild:* ad-hoc signatures change with every build, so
-  macOS may ask for Microphone or Accessibility again.
+  macOS may ask for Microphone or Accessibility again. Press *Request* next to
+  Accessibility in Settings; Smersh removes the stale entry and prompts for a
+  fresh one.
 
 * Uninstall
 #+begin_src sh
