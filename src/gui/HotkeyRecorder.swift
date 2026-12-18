@@ -151,6 +151,7 @@ final class HotkeyRecorder: ObservableObject {
             return
         }
         cancel()
+        HotkeyManager.shared.suspend()
         recording = slot
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { [weak self] event in
             guard let self else { return event }
@@ -190,10 +191,14 @@ final class HotkeyRecorder: ObservableObject {
     }
 
     func cancel() {
+        let wasRecording = recording != nil
         if let monitor {
             NSEvent.removeMonitor(monitor)
             self.monitor = nil
         }
         recording = nil
+        if wasRecording {
+            HotkeyManager.shared.resume()
+        }
     }
 }

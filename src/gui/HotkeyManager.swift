@@ -8,6 +8,7 @@ final class HotkeyManager {
 
     private var handlerRef: EventHandlerRef?
     private var handlerInstalled = false
+    private var suspended = false
     private var registered: [HotkeySlot: EventHotKeyRef] = [:]
     private var currentBindings: [HotkeySlot: HotkeyBinding] = [:]
     private var down: Set<HotkeySlot> = []
@@ -23,6 +24,7 @@ final class HotkeyManager {
     @MainActor
     func start() {
         AppModel.shared.hotkeyError = nil
+        suspended = false
         guard installHandlerIfNeeded() else { return }
         let bindings = AppModel.shared.hotkeyBindings
         currentBindings = bindings
@@ -46,7 +48,35 @@ final class HotkeyManager {
         }
         handlerRef = nil
         handlerInstalled = false
+        suspended = false
         currentBindings = [:]
+    }
+
+    /// Unregister temporarily while the settings recorder captures a new
+    /// combination, so even an already registered shortcut reaches the app.
+    @MainActor
+    func suspend() {
+        guard handlerInstalled, !suspended else { return }
+        suspended = true
+        let wasHoldingPTT = down.contains(.pushToTalk)
+        unregisterAll()
+        if wasHoldingPTT {
+            down.remove(.pushToTalk)
+            DispatchQueue.main.async {
+                AppModel.shared.handlePTTUp()
+            }
+        }
+    }
+
+    @MainActor
+    func resume() {
+        guard handlerInstalled, suspended else { return }
+        suspended = false
+        if let failure = registerAll(currentBindings),
+           let binding = currentBindings[failure.0] {
+            AppModel.shared.hotkeyError = AppModel.shared.hotkeyErrorMessage(
+                slot: failure.0, binding: binding, status: failure.1)
+        }
     }
 
     /// Transactionally replace all bindings. On failure the previous bindings
@@ -54,6 +84,10 @@ final class HotkeyManager {
     @MainActor
     func apply(_ bindings: [HotkeySlot: HotkeyBinding]) -> (HotkeySlot, OSStatus)? {
         guard handlerInstalled else {
+            return nil
+        }
+        if suspended {
+            currentBindings = bindings
             return nil
         }
         let previous = currentBindings
