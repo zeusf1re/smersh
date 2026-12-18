@@ -130,6 +130,13 @@ enum L10n {
         "Скопировать как текст": "Copy as plain text",
         "Не удалось запустить озвучивание.": "Could not start speech output.",
         "Нет выделенного текста.": "No text is selected.",
+        "Нет выделенного текста или приложение не передало его.":
+            "No text is selected or the app did not expose it.",
+        "Не удалось прочитать выделенный текст.": "Could not read the selected text.",
+        "Приложение не передало выделение. Скопируйте его через ⌘C и повторите или примените действие к буферу обмена.":
+            "The app did not expose the selection. Copy it with ⌘C and try again, or apply the action to the clipboard.",
+        "Использовать буфер": "Use clipboard",
+        "Результат скопирован в буфер обмена.": "The result was copied to the clipboard.",
         "Для действий с выделением нужен Accessibility.": "Selection actions require Accessibility access.",
         "Открыть настройки": "Open Settings",
         "После обновления нажмите «Запросить»: Smersh сам удалит устаревшую запись Accessibility и запросит доступ заново.":
