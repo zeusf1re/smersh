@@ -33,6 +33,8 @@ struct SmershConfig: Equatable {
     var toggleHotkey = HotkeyBinding.defaultToggle
     var selectionHotkey = HotkeyBinding.defaultSelection
     var pttHotkey = HotkeyBinding.defaultPushToTalk
+    var history = 1
+    var historyDays = 90
 }
 
 @MainActor
@@ -60,6 +62,9 @@ final class AppModel: ObservableObject {
     var configURL: URL { homeURL.appendingPathComponent(".config/smersh/config") }
     var stateDirURL: URL { homeURL.appendingPathComponent(".local/state/smersh") }
     var statusURL: URL { stateDirURL.appendingPathComponent("status.json") }
+    var historyURL: URL {
+        homeURL.appendingPathComponent(".local/share/smersh/history.jsonl")
+    }
     var logURL: URL { stateDirURL.appendingPathComponent("smersh.log") }
     var daemonURL: URL {
         Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/smersh-daemon")
@@ -244,6 +249,8 @@ final class AppModel: ObservableObject {
             case "ptt_mods":
                 let mask = HotkeyBinding.parseModifiers(value)
                 if mask != 0 { cfg.pttHotkey.modifiers = mask }
+            case "history": cfg.history = Int(value) ?? cfg.history
+            case "history_days": cfg.historyDays = Int(value) ?? cfg.historyDays
             default: break
             }
         }
@@ -278,6 +285,8 @@ final class AppModel: ObservableObject {
             selection_mods=\(config.selectionHotkey.modifiersString)
             ptt_key=\(config.pttHotkey.keyCode)
             ptt_mods=\(config.pttHotkey.modifiersString)
+            history=\(config.history)
+            history_days=\(config.historyDays)
             """
             try text.write(to: configURL, atomically: true, encoding: .utf8)
             if let pid = daemonPid, Darwin.kill(pid, 0) == 0 {
@@ -540,6 +549,10 @@ final class AppModel: ObservableObject {
 
     func showVocabularyWindow() {
         VocabularyWindowController.shared.show()
+    }
+
+    func showHistoryWindow() {
+        HistoryWindowController.shared.show()
     }
 
     func showWindow() {

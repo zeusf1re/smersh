@@ -16,6 +16,7 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "vocab.h"
@@ -42,6 +43,8 @@ static void usage(FILE *out) {
         "Usage:\n"
         "  smersh-cli transcribe FILE... [--lang CODE] [--format txt|srt|both]\n"
         "                                  [--out DIR] [--prompt TEXT]\n"
+        "  smersh-cli history [-n N] [--query TEXT] [--json]\n"
+        "  smersh-cli last [--json]\n"
         "  smersh-cli status\n"
         "  smersh-cli mode [clipboard|auto]\n"
         "  smersh-cli version\n"
@@ -57,6 +60,9 @@ static void usage(FILE *out) {
         "  --out DIR      Output directory. Default: next to the input file\n"
         "  --prompt TEXT  Initial whisper prompt; overrides vocab.txt.\n"
         "                 An empty string disables the prompt.\n"
+        "  -n N           History entries to print (default 20, 0 = all).\n"
+        "  --query TEXT   Filter history case-insensitively.\n"
+        "  --json         Print machine-readable JSON.\n"
         "\n"
         "Replacements from ~/.config/smersh/replacements are applied to the\n"
         "transcript unless the file is missing or empty.\n"
@@ -541,6 +547,434 @@ static int command_mode(const char *wanted) {
     return 0;
 }
 
+
+#define HISTORY_DEFAULT_LIMIT 20
+
+typedef struct {
+    long long ts;
+    char *lang;
+    double duration;
+    char *text;
+} CliHistoryEntry;
+
+static void history_entry_free(CliHistoryEntry *entry) {
+    free(entry->lang);
+    free(entry->text);
+    entry->lang = NULL;
+    entry->text = NULL;
+}
+
+static void history_entries_free(CliHistoryEntry *entries, size_t count) {
+    for (size_t i = 0; i < count; i++) {
+        history_entry_free(&entries[i]);
+    }
+    free(entries);
+}
+
+static const char *history_file_path(void) {
+    static char path[PATH_MAX];
+    const char *home = getenv("HOME");
+    if (home == NULL || home[0] == '\0') {
+        home = "/tmp";
+    }
+    snprintf(path, sizeof(path), "%s/.local/share/smersh/history.jsonl", home);
+    return path;
+}
+
+static int hex_digit(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+static size_t encode_utf8(char *out, unsigned codepoint) {
+    if (codepoint < 0x80) {
+        out[0] = (char)codepoint;
+        return 1;
+    }
+    if (codepoint < 0x800) {
+        out[0] = (char)(0xC0 | (codepoint >> 6));
+        out[1] = (char)(0x80 | (codepoint & 0x3F));
+        return 2;
+    }
+    if (codepoint < 0x10000) {
+        out[0] = (char)(0xE0 | (codepoint >> 12));
+        out[1] = (char)(0x80 | ((codepoint >> 6) & 0x3F));
+        out[2] = (char)(0x80 | (codepoint & 0x3F));
+        return 3;
+    }
+    out[0] = (char)(0xF0 | (codepoint >> 18));
+    out[1] = (char)(0x80 | ((codepoint >> 12) & 0x3F));
+    out[2] = (char)(0x80 | ((codepoint >> 6) & 0x3F));
+    out[3] = (char)(0x80 | (codepoint & 0x3F));
+    return 4;
+}
+
+static char *json_unescape_range(const char *start, size_t len) {
+    char *out = malloc(len * 3 + 1);
+    if (out == NULL) {
+        return NULL;
+    }
+    size_t w = 0;
+    size_t i = 0;
+    while (i < len) {
+        char c = start[i];
+        if (c != '\\' || i + 1 >= len) {
+            out[w++] = c;
+            i++;
+            continue;
+        }
+        char esc = start[i + 1];
+        i += 2;
+        switch (esc) {
+        case 'n': out[w++] = '\n'; break;
+        case 'r': out[w++] = '\r'; break;
+        case 't': out[w++] = '\t'; break;
+        case 'b': out[w++] = '\b'; break;
+        case 'f': out[w++] = '\f'; break;
+        case '"': out[w++] = '"'; break;
+        case '\\': out[w++] = '\\'; break;
+        case '/': out[w++] = '/'; break;
+        case 'u':
+            if (i + 4 <= len) {
+                int d0 = hex_digit(start[i]);
+                int d1 = hex_digit(start[i + 1]);
+                int d2 = hex_digit(start[i + 2]);
+                int d3 = hex_digit(start[i + 3]);
+                if (d0 >= 0 && d1 >= 0 && d2 >= 0 && d3 >= 0) {
+                    unsigned cp = (unsigned)((d0 << 12) | (d1 << 8) | (d2 << 4) | d3);
+                    i += 4;
+                    if (cp >= 0xD800 && cp <= 0xDBFF && i + 6 <= len &&
+                        start[i] == '\\' && start[i + 1] == 'u') {
+                        int e0 = hex_digit(start[i + 2]);
+                        int e1 = hex_digit(start[i + 3]);
+                        int e2 = hex_digit(start[i + 4]);
+                        int e3 = hex_digit(start[i + 5]);
+                        if (e0 >= 0 && e1 >= 0 && e2 >= 0 && e3 >= 0) {
+                            unsigned low = (unsigned)((e0 << 12) | (e1 << 8) | (e2 << 4) | e3);
+                            if (low >= 0xDC00 && low <= 0xDFFF) {
+                                cp = 0x10000 + ((cp - 0xD800) << 10) + (low - 0xDC00);
+                                i += 6;
+                            }
+                        }
+                    }
+                    w += encode_utf8(out + w, cp);
+                    break;
+                }
+            }
+            out[w++] = 'u';
+            break;
+        default:
+            out[w++] = esc;
+            break;
+        }
+    }
+    out[w] = '\0';
+    return out;
+}
+
+static const char *find_json_string_end(const char *start, size_t len, size_t from) {
+    size_t i = from;
+    while (i < len) {
+        if (start[i] == '\\') {
+            i += 2;
+            continue;
+        }
+        if (start[i] == '"') {
+            return start + i;
+        }
+        i++;
+    }
+    return NULL;
+}
+
+static bool parse_history_line(const char *line, CliHistoryEntry *entry) {
+    memset(entry, 0, sizeof(*entry));
+    const char *ts_key = strstr(line, "\"ts\":");
+    if (ts_key == NULL) {
+        return false;
+    }
+    entry->ts = strtoll(ts_key + 5, NULL, 10);
+
+    const char *lang_key = strstr(line, "\"lang\":\"");
+    if (lang_key != NULL) {
+        const char *begin = lang_key + 8;
+        const char *end = find_json_string_end(begin, strlen(begin), 0);
+        if (end != NULL) {
+            entry->lang = json_unescape_range(begin, (size_t)(end - begin));
+        }
+    }
+    if (entry->lang == NULL) {
+        entry->lang = strdup("");
+    }
+
+    const char *dur_key = strstr(line, "\"duration\":");
+    if (dur_key != NULL) {
+        entry->duration = strtod(dur_key + 11, NULL);
+    }
+
+    const char *text_key = strstr(line, "\"text\":\"");
+    if (text_key == NULL) {
+        history_entry_free(entry);
+        return false;
+    }
+    const char *begin = text_key + 8;
+    const char *end = find_json_string_end(begin, strlen(begin), 0);
+    if (end == NULL) {
+        history_entry_free(entry);
+        return false;
+    }
+    entry->text = json_unescape_range(begin, (size_t)(end - begin));
+    if (entry->text == NULL) {
+        history_entry_free(entry);
+        return false;
+    }
+    return true;
+}
+
+static CliHistoryEntry *load_history(size_t *out_count) {
+    *out_count = 0;
+    char *raw = read_file(history_file_path());
+    if (raw == NULL) {
+        return NULL;
+    }
+    CliHistoryEntry *entries = NULL;
+    size_t count = 0;
+    size_t capacity = 0;
+    char *line = raw;
+    while (line != NULL && *line != '\0') {
+        char *next = strchr(line, '\n');
+        if (next != NULL) {
+            *next = '\0';
+        }
+        if (line[0] != '\0') {
+            CliHistoryEntry parsed;
+            if (parse_history_line(line, &parsed)) {
+                if (count == capacity) {
+                    capacity = capacity == 0 ? 32 : capacity * 2;
+                    CliHistoryEntry *grown = realloc(entries, capacity * sizeof(*entries));
+                    if (grown == NULL) {
+                        history_entry_free(&parsed);
+                        history_entries_free(entries, count);
+                        free(raw);
+                        return NULL;
+                    }
+                    entries = grown;
+                }
+                entries[count++] = parsed;
+            }
+        }
+        line = next ? next + 1 : NULL;
+    }
+    free(raw);
+    *out_count = count;
+    return entries;
+}
+
+static size_t utf8_decode(const char *s, size_t len, size_t i, unsigned *out) {
+    unsigned char c = (unsigned char)s[i];
+    if (c < 0x80) {
+        *out = c;
+        return 1;
+    }
+    if ((c & 0xE0) == 0xC0 && i + 1 < len) {
+        *out = ((unsigned)(c & 0x1F) << 6) | ((unsigned char)s[i + 1] & 0x3F);
+        return 2;
+    }
+    if ((c & 0xF0) == 0xE0 && i + 2 < len) {
+        *out = ((unsigned)(c & 0x0F) << 12) |
+               (((unsigned char)s[i + 1] & 0x3F) << 6) |
+               ((unsigned char)s[i + 2] & 0x3F);
+        return 3;
+    }
+    if ((c & 0xF8) == 0xF0 && i + 3 < len) {
+        *out = ((unsigned)(c & 0x07) << 18) |
+               (((unsigned char)s[i + 1] & 0x3F) << 12) |
+               (((unsigned char)s[i + 2] & 0x3F) << 6) |
+               ((unsigned char)s[i + 3] & 0x3F);
+        return 4;
+    }
+    *out = c;
+    return 1;
+}
+
+static char *utf8_lower_dup(const char *text) {
+    size_t len = strlen(text);
+    char *out = malloc(len + 1);
+    if (out == NULL) {
+        return NULL;
+    }
+    size_t r = 0;
+    size_t w = 0;
+    while (r < len) {
+        unsigned cp = 0;
+        size_t n = utf8_decode(text, len, r, &cp);
+        if (cp >= 'A' && cp <= 'Z') {
+            cp += 32;
+        } else if (cp >= 0x0410 && cp <= 0x042F) {
+            cp += 0x20;
+        } else if (cp == 0x0401) {
+            cp = 0x0451;
+        } else if (cp >= 0x0391 && cp <= 0x03A9 && cp != 0x03A2) {
+            cp += 0x20;
+        }
+        w += encode_utf8(out + w, cp);
+        r += n;
+    }
+    out[w] = '\0';
+    return out;
+}
+
+static bool history_matches(const CliHistoryEntry *entry, const char *lower_query) {
+    if (lower_query == NULL || lower_query[0] == '\0') {
+        return true;
+    }
+    char *lower_text = utf8_lower_dup(entry->text != NULL ? entry->text : "");
+    if (lower_text == NULL) {
+        return false;
+    }
+    bool match = strstr(lower_text, lower_query) != NULL;
+    free(lower_text);
+    return match;
+}
+
+static void json_print_string(FILE *out, const char *text) {
+    fputc('"', out);
+    for (const unsigned char *p = (const unsigned char *)text; *p != '\0'; p++) {
+        switch (*p) {
+        case '"': fputs("\\\"", out); break;
+        case '\\': fputs("\\\\", out); break;
+        case '\n': fputs("\\n", out); break;
+        case '\r': fputs("\\r", out); break;
+        case '\t': fputs("\\t", out); break;
+        default:
+            if (*p < 0x20) {
+                fprintf(out, "\\u%04x", *p);
+            } else {
+                fputc(*p, out);
+            }
+            break;
+        }
+    }
+    fputc('"', out);
+}
+
+static void print_history_entry_json(const CliHistoryEntry *entry, bool *first) {
+    if (!*first) {
+        fputc(',', stdout);
+    }
+    *first = false;
+    printf("{\"ts\":%lld,\"lang\":", entry->ts);
+    json_print_string(stdout, entry->lang != NULL ? entry->lang : "");
+    printf(",\"duration\":%.2f,\"text\":", entry->duration);
+    json_print_string(stdout, entry->text != NULL ? entry->text : "");
+    fputc('}', stdout);
+}
+
+static void print_history_entry_plain(const CliHistoryEntry *entry) {
+    time_t raw = (time_t)entry->ts;
+    struct tm tm_value;
+    char stamp[64] = "";
+    if (localtime_r(&raw, &tm_value) != NULL) {
+        strftime(stamp, sizeof(stamp), "%Y-%m-%d %H:%M:%S", &tm_value);
+    }
+    printf("%s [%s] %s\n", stamp,
+           (entry->lang != NULL && entry->lang[0] != '\0') ? entry->lang : "-",
+           entry->text != NULL ? entry->text : "");
+}
+
+static int command_history(int argc, char **argv) {
+    int limit = HISTORY_DEFAULT_LIMIT;
+    const char *query = NULL;
+    bool json_output = false;
+    for (int i = 2; i < argc; i++) {
+        const char *arg = argv[i];
+        if ((strcmp(arg, "-n") == 0 || strcmp(arg, "--limit") == 0) && i + 1 < argc) {
+            char *end = NULL;
+            long value = strtol(argv[++i], &end, 10);
+            if (end == NULL || *end != '\0' || value < 0) {
+                fprintf(stderr, "smersh-cli: -n must be a non-negative integer\n");
+                return 2;
+            }
+            limit = value > INT_MAX ? INT_MAX : (int)value;
+        } else if (strcmp(arg, "--query") == 0 && i + 1 < argc) {
+            query = argv[++i];
+        } else if (strcmp(arg, "--json") == 0) {
+            json_output = true;
+        } else {
+            fprintf(stderr, "smersh-cli: unknown option for history: %s\n", arg);
+            return 2;
+        }
+    }
+
+    char *lower_query = NULL;
+    if (query != NULL && query[0] != '\0') {
+        lower_query = utf8_lower_dup(query);
+        if (lower_query == NULL) {
+            return 1;
+        }
+    }
+
+    size_t count = 0;
+    CliHistoryEntry *entries = load_history(&count);
+    if (json_output) {
+        printf("{\"entries\":[");
+    }
+    bool first = true;
+    int printed = 0;
+    for (size_t n = count; n > 0; n--) {
+        const CliHistoryEntry *entry = &entries[n - 1];
+        if (!history_matches(entry, lower_query)) {
+            continue;
+        }
+        if (limit > 0 && printed >= limit) {
+            break;
+        }
+        if (json_output) {
+            print_history_entry_json(entry, &first);
+        } else {
+            print_history_entry_plain(entry);
+        }
+        printed++;
+    }
+    if (json_output) {
+        printf("]}\n");
+    }
+    history_entries_free(entries, count);
+    free(lower_query);
+    return 0;
+}
+
+static int command_last(int argc, char **argv) {
+    bool json_output = false;
+    for (int i = 2; i < argc; i++) {
+        if (strcmp(argv[i], "--json") == 0) {
+            json_output = true;
+        } else {
+            fprintf(stderr, "smersh-cli: unknown option for last: %s\n", argv[i]);
+            return 2;
+        }
+    }
+    size_t count = 0;
+    CliHistoryEntry *entries = load_history(&count);
+    if (count == 0) {
+        history_entries_free(entries, count);
+        fprintf(stderr, "smersh-cli: no dictation history\n");
+        return 1;
+    }
+    const CliHistoryEntry *entry = &entries[count - 1];
+    if (json_output) {
+        bool first = true;
+        print_history_entry_json(entry, &first);
+        fputc('\n', stdout);
+    } else {
+        printf("%s\n", entry->text != NULL ? entry->text : "");
+    }
+    history_entries_free(entries, count);
+    return 0;
+}
+
 int main(int argc, char **argv) {
     signal(SIGINT, on_stop);
     signal(SIGTERM, on_stop);
@@ -560,6 +994,12 @@ int main(int argc, char **argv) {
         strcmp(command, "-h") == 0) {
         usage(stdout);
         return 0;
+    }
+    if (strcmp(command, "history") == 0) {
+        return command_history(argc, argv);
+    }
+    if (strcmp(command, "last") == 0) {
+        return command_last(argc, argv);
     }
     if (strcmp(command, "status") == 0) {
         return command_status();

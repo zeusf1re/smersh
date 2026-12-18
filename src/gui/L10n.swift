@@ -97,6 +97,33 @@ enum L10n {
         "Показать": "Show",
         "Не найден smersh-cli в бандле.": "smersh-cli is missing from the bundle.",
 
+        "История": "History",
+        "Хранить историю диктовок": "Keep dictation history",
+        "Срок хранения": "Retention",
+        "7 дней": "7 days",
+        "30 дней": "30 days",
+        "90 дней": "90 days",
+        "180 дней": "180 days",
+        "365 дней": "365 days",
+        "Хранить всегда": "Keep forever",
+        "История хранится только на этом Mac; старые записи удаляются автоматически.":
+            "History stays on this Mac only; old entries are removed automatically.",
+        "Открыть историю…": "Open history…",
+        "История диктовок": "Dictation history",
+        "Обновить": "Refresh",
+        "Поиск по истории": "Search history",
+        "История пуста.": "History is empty.",
+        "Ничего не найдено.": "Nothing found.",
+        "Скопировать": "Copy",
+        "Скопировано": "Copied",
+        "Записей: %d": "Entries: %d",
+        "Очистить историю": "Clear history",
+        "Очистить всю историю?": "Clear all history?",
+        "Очистить": "Clear",
+        "Это действие нельзя отменить.": "This cannot be undone.",
+        "Хранится локально: ~/.local/share/smersh/history.jsonl":
+            "Stored locally: ~/.local/share/smersh/history.jsonl",
+
         "Словарь и замены": "Vocabulary & replacements",
         "Список терминов для подсказки whisper и правила замены после распознавания.":
             "Term list for the whisper prompt and replacement rules applied after recognition.",

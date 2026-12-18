@@ -24,6 +24,8 @@ typedef struct {
     int paste;
     int sounds;
     int threads;
+    int history;
+    int history_days;
     char ui_lang[16];
     char model[SMERSH_PATH_MAX];
     char whisper[SMERSH_PATH_MAX];
@@ -41,6 +43,10 @@ void log_error(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 
 /* Config file: ~/.config/smersh/config, key=value. */
 void config_load(void);
+
+/* Dictation history: ~/.local/share/smersh/history.jsonl. */
+void history_append(const char *text, const char *lang, double duration);
+void history_prune(void);
 
 /* Small fs helpers. */
 void mkdir_p(const char *path, int mode);

@@ -43,6 +43,8 @@ typedef enum {
 static smersh_state g_state = STATE_IDLE;
 static double g_last_toggle = 0;
 static double g_record_started = 0;
+static double g_last_record_seconds = 0;
+static double g_history_pruned_at = 0;
 static pid_t g_rec_pid = -1;
 static bool g_rec_ptt = false;
 static bool g_ptt_release_pending = false;
@@ -452,6 +454,9 @@ static void finish_transcription(int status) {
     }
 
     log_info("transcription finished in %.2f s: %zu chars", elapsed, strlen(text));
+    if (g_cfg.history) {
+        history_append(text, g_cfg.lang, g_last_record_seconds);
+    }
     if (getenv("SMERSH_LOG_TEXT") != NULL) {
         log_info("transcript: %s", text);
     }
@@ -553,6 +558,7 @@ static void finalize_recording(int status) {
 
     const char *reason = g_stop_reason;
     double seconds = wav_seconds(g_wav_path);
+    g_last_record_seconds = seconds > 0 ? seconds : 0;
     bool ok = WIFEXITED(status) && WEXITSTATUS(status) == 0;
     int code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 
@@ -686,6 +692,12 @@ static void housekeeping(CFRunLoopTimerRef timer, void *info) {
         config_load();
         log_info("config reloaded: lang=%s max_seconds=%d paste=%d sounds=%d threads=%d",
                  g_cfg.lang, g_cfg.max_seconds, g_cfg.paste, g_cfg.sounds, g_cfg.threads);
+        history_prune();
+        g_history_pruned_at = CFAbsoluteTimeGetCurrent();
+    }
+    if (CFAbsoluteTimeGetCurrent() - g_history_pruned_at > 3600.0) {
+        history_prune();
+        g_history_pruned_at = CFAbsoluteTimeGetCurrent();
     }
     if (g_ptt_down) {
         g_ptt_down = 0;
@@ -762,6 +774,8 @@ int main(void) {
     log_info("Smersh %s starting (pid %d)", SMERSH_VERSION, (int)getpid());
     log_info("config: lang=%s max_seconds=%d paste=%d sounds=%d threads=%d",
              g_cfg.lang, g_cfg.max_seconds, g_cfg.paste, g_cfg.sounds, g_cfg.threads);
+    history_prune();
+    g_history_pruned_at = CFAbsoluteTimeGetCurrent();
     log_info("model=%s", g_cfg.model[0] ? g_cfg.model : "(not found)");
     log_info("whisper=%s", g_cfg.whisper[0] ? g_cfg.whisper : "(not found)");
     log_info("contents=%s", g_cfg.contents_dir);

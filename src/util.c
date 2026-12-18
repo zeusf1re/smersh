@@ -1,6 +1,7 @@
 /*
  * Smersh — paths, logging, config parsing and small process helpers.
  */
+#define _DARWIN_C_SOURCE
 #include "common.h"
 
 #include <errno.h>
@@ -28,6 +29,7 @@ smersh_config g_cfg;
 
 static char g_home[SMERSH_PATH_MAX];
 static char g_state_dir[SMERSH_PATH_MAX];
+static char g_history_path[SMERSH_PATH_MAX];
 static char g_config_path[SMERSH_PATH_MAX];
 static pthread_mutex_t g_log_lock = PTHREAD_MUTEX_INITIALIZER;
 static FILE *g_log_file = NULL;
@@ -92,6 +94,11 @@ void paths_init(void) {
     path_join(config_dir, sizeof(config_dir), g_home, ".config/smersh");
     mkdir_p(config_dir, 0755);
     path_join(g_config_path, sizeof(g_config_path), config_dir, "config");
+
+    char history_dir[SMERSH_PATH_MAX];
+    path_join(history_dir, sizeof(history_dir), g_home, ".local/share/smersh");
+    mkdir_p(history_dir, 0755);
+    path_join(g_history_path, sizeof(g_history_path), history_dir, "history.jsonl");
 
     pthread_mutex_lock(&g_children_lock);
     g_children_count = 0;
@@ -339,6 +346,8 @@ void config_load(void) {
     g_cfg.paste = 1;
     g_cfg.sounds = 1;
     g_cfg.threads = 4;
+    g_cfg.history = 1;
+    g_cfg.history_days = 90;
     snprintf(g_cfg.ui_lang, sizeof(g_cfg.ui_lang), "system");
     g_cfg.model[0] = '\0';
     g_cfg.whisper[0] = '\0';
@@ -378,6 +387,10 @@ void config_load(void) {
                 config_set_int(value, &g_cfg.sounds);
             } else if (strcmp(key, "threads") == 0) {
                 config_set_int(value, &g_cfg.threads);
+            } else if (strcmp(key, "history") == 0) {
+                config_set_int(value, &g_cfg.history);
+            } else if (strcmp(key, "history_days") == 0) {
+                config_set_int(value, &g_cfg.history_days);
             } else if (strcmp(key, "ui_lang") == 0) {
                 snprintf(g_cfg.ui_lang, sizeof(g_cfg.ui_lang), "%s", value);
             } else if (strcmp(key, "model") == 0) {
@@ -530,4 +543,109 @@ void kill_all_children(void) {
     }
     g_children_count = 0;
     pthread_mutex_unlock(&g_children_lock);
+}
+
+
+static char *json_escape_text(const char *text) {
+    size_t len = strlen(text);
+    char *out = malloc(len * 6 + 1);
+    if (out == NULL) {
+        return NULL;
+    }
+    char *w = out;
+    for (const unsigned char *p = (const unsigned char *)text; *p != '\0'; p++) {
+        switch (*p) {
+        case '"': *w++ = '\\'; *w++ = '"'; break;
+        case '\\': *w++ = '\\'; *w++ = '\\'; break;
+        case '\n': *w++ = '\\'; *w++ = 'n'; break;
+        case '\r': *w++ = '\\'; *w++ = 'r'; break;
+        case '\t': *w++ = '\\'; *w++ = 't'; break;
+        case '\b': *w++ = '\\'; *w++ = 'b'; break;
+        case '\f': *w++ = '\\'; *w++ = 'f'; break;
+        default:
+            if (*p < 0x20) {
+                w += sprintf(w, "\\u%04x", *p);
+            } else {
+                *w++ = (char)*p;
+            }
+            break;
+        }
+    }
+    *w = '\0';
+    return out;
+}
+
+void history_append(const char *text, const char *lang, double duration) {
+    if (g_cfg.history == 0 || text == NULL || text[0] == '\0' || g_history_path[0] == '\0') {
+        return;
+    }
+    char *escaped_text = json_escape_text(text);
+    char *escaped_lang = json_escape_text(lang != NULL ? lang : "");
+    if (escaped_text == NULL || escaped_lang == NULL) {
+        free(escaped_text);
+        free(escaped_lang);
+        return;
+    }
+    FILE *file = fopen(g_history_path, "a");
+    if (file == NULL) {
+        log_warn("cannot append history to %s: %s", g_history_path, strerror(errno));
+    } else {
+        if (duration < 0) {
+            duration = 0;
+        }
+        fprintf(file, "{\"ts\":%ld,\"lang\":\"%s\",\"duration\":%.2f,\"text\":\"%s\"}\n",
+                (long)time(NULL), escaped_lang, duration, escaped_text);
+        fclose(file);
+    }
+    free(escaped_text);
+    free(escaped_lang);
+}
+
+void history_prune(void) {
+    if (g_cfg.history_days <= 0 || g_history_path[0] == '\0') {
+        return;
+    }
+    FILE *input = fopen(g_history_path, "r");
+    if (input == NULL) {
+        return;
+    }
+    char tmp[SMERSH_PATH_MAX];
+    snprintf(tmp, sizeof(tmp), "%s.tmp.%d", g_history_path, (int)getpid());
+    FILE *output = fopen(tmp, "w");
+    if (output == NULL) {
+        fclose(input);
+        return;
+    }
+    long cutoff = (long)time(NULL) - (long)g_cfg.history_days * 86400L;
+    char *line = NULL;
+    size_t cap = 0;
+    ssize_t length = 0;
+    size_t kept = 0;
+    size_t dropped = 0;
+    while ((length = getline(&line, &cap, input)) != -1) {
+        const char *ts = strstr(line, "\"ts\":");
+        long value = ts != NULL ? strtol(ts + 5, NULL, 10) : -1;
+        if (ts != NULL && value >= cutoff) {
+            fwrite(line, 1, (size_t)length, output);
+            kept++;
+        } else {
+            dropped++;
+        }
+    }
+    free(line);
+    fclose(input);
+    if (fclose(output) != 0) {
+        unlink(tmp);
+        return;
+    }
+    if (dropped == 0) {
+        unlink(tmp);
+        return;
+    }
+    if (rename(tmp, g_history_path) != 0) {
+        log_warn("cannot replace history file: %s", strerror(errno));
+        unlink(tmp);
+        return;
+    }
+    log_info("history pruned: kept %zu, removed %zu", kept, dropped);
 }

@@ -158,6 +158,28 @@ struct SettingsView: View {
                 }
             }
 
+            Section(model.t("История")) {
+                Toggle(model.t("Хранить историю диктовок"), isOn: Binding(
+                    get: { model.config.history != 0 },
+                    set: { model.config.history = $0 ? 1 : 0 }
+                ))
+                Picker(model.t("Срок хранения"), selection: $model.config.historyDays) {
+                    Text(model.t("7 дней")).tag(7)
+                    Text(model.t("30 дней")).tag(30)
+                    Text(model.t("90 дней")).tag(90)
+                    Text(model.t("180 дней")).tag(180)
+                    Text(model.t("365 дней")).tag(365)
+                    Text(model.t("Хранить всегда")).tag(0)
+                }
+                .disabled(model.config.history == 0)
+                Text(model.t("История хранится только на этом Mac; старые записи удаляются автоматически."))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                Button(model.t("Открыть историю…")) {
+                    model.showHistoryWindow()
+                }
+            }
+
             Section(model.t("Словарь и замены")) {
                 Text(model.t("Список терминов для подсказки whisper и правила замены после распознавания."))
                     .font(.footnote)
