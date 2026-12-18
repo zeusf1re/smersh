@@ -21,7 +21,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.accessory)
         AppModel.shared.start()
         HotkeyManager.shared.start()
-        SelectionHotkey.shared.start()
         if AppModel.shared.runningFromDiskImage {
             let alert = NSAlert()
             alert.messageText = AppModel.shared.t("Переместите Smersh в Applications")
@@ -36,7 +35,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         HotkeyManager.shared.stop()
-        SelectionHotkey.shared.stop()
         AppModel.shared.shutdown()
     }
 

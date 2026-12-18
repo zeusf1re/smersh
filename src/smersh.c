@@ -26,6 +26,8 @@ extern char **environ;
 
 static volatile sig_atomic_t g_test_toggle = 0;
 static volatile sig_atomic_t g_hotkey_pressed = 0;
+static volatile sig_atomic_t g_ptt_down = 0;
+static volatile sig_atomic_t g_ptt_up = 0;
 static volatile sig_atomic_t g_reload_config = 0;
 static CFRunLoopTimerRef g_housekeeping_timer = NULL;
 
@@ -41,6 +43,8 @@ static smersh_state g_state = STATE_IDLE;
 static double g_last_toggle = 0;
 static double g_record_started = 0;
 static pid_t g_rec_pid = -1;
+static bool g_rec_ptt = false;
+static bool g_ptt_release_pending = false;
 static bool g_rec_stopping = false;
 static double g_rec_stop_time = 0;
 static const char *g_stop_reason = "limit";
@@ -487,6 +491,8 @@ static void start_recording(void) {
     snprintf(g_wav_path, sizeof(g_wav_path), "%s", path);
     g_record_started = CFAbsoluteTimeGetCurrent();
     g_rec_pid = pid;
+    g_rec_ptt = false;
+    g_ptt_release_pending = false;
     g_rec_stopping = false;
     g_rec_stop_time = 0;
     g_stop_reason = "limit";
@@ -515,6 +521,8 @@ static void request_stop_recording(const char *reason) {
 static void finalize_recording(int status) {
     pid_t pid = g_rec_pid;
     g_rec_pid = -1;
+    g_rec_ptt = false;
+    g_ptt_release_pending = false;
     g_rec_stopping = false;
     g_rec_stop_time = 0;
     g_record_started = 0;
@@ -583,6 +591,33 @@ static void on_toggle(void) {
     }
 }
 
+static void on_ptt_down(void) {
+    if (g_state == STATE_IDLE) {
+        start_recording();
+        if (g_state == STATE_RECORDING) {
+            g_rec_ptt = true;
+            log_info("push-to-talk pressed");
+        }
+    } else {
+        log_info("push-to-talk press ignored in state %s", state_name(g_state));
+    }
+}
+
+static void on_ptt_up(void) {
+    if (g_state == STATE_RECORDING && g_rec_ptt) {
+        double elapsed = CFAbsoluteTimeGetCurrent() - g_record_started;
+        if (elapsed < 0.2) {
+            // Let the freshly spawned recorder install its signal handler.
+            g_ptt_release_pending = true;
+            log_info("push-to-talk release deferred (%.0f ms)", elapsed * 1000.0);
+        } else {
+            request_stop_recording("push-to-talk");
+        }
+    } else if (g_state != STATE_IDLE) {
+        log_info("push-to-talk release ignored in state %s", state_name(g_state));
+    }
+}
+
 static void on_signal(int sig) {
     if (sig == SIGUSR1) {
         g_test_toggle = 1;
@@ -590,6 +625,14 @@ static void on_signal(int sig) {
     }
     if (sig == SIGUSR2) {
         g_hotkey_pressed = 1;
+        return;
+    }
+    if (sig == SIGWINCH) {
+        g_ptt_down = 1;
+        return;
+    }
+    if (sig == SIGURG) {
+        g_ptt_up = 1;
         return;
     }
     if (sig == SIGHUP) {
@@ -619,6 +662,19 @@ static void housekeeping(CFRunLoopTimerRef timer, void *info) {
         config_load();
         log_info("config reloaded: lang=%s max_seconds=%d paste=%d sounds=%d threads=%d",
                  g_cfg.lang, g_cfg.max_seconds, g_cfg.paste, g_cfg.sounds, g_cfg.threads);
+    }
+    if (g_ptt_down) {
+        g_ptt_down = 0;
+        on_ptt_down();
+    }
+    if (g_ptt_up) {
+        g_ptt_up = 0;
+        on_ptt_up();
+    }
+    if (g_ptt_release_pending && g_state == STATE_RECORDING && g_rec_ptt &&
+        CFAbsoluteTimeGetCurrent() - g_record_started >= 0.2) {
+        g_ptt_release_pending = false;
+        request_stop_recording("push-to-talk");
     }
     if (g_hotkey_pressed) {
         g_hotkey_pressed = 0;
@@ -699,6 +755,8 @@ int main(void) {
     sigaction(SIGINT, &sa, NULL);
     sigaction(SIGUSR1, &sa, NULL);
     sigaction(SIGUSR2, &sa, NULL);
+    sigaction(SIGWINCH, &sa, NULL);
+    sigaction(SIGURG, &sa, NULL);
     sigaction(SIGHUP, &sa, NULL);
     signal(SIGPIPE, SIG_IGN);
 

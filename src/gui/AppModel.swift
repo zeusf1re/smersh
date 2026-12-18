@@ -1,6 +1,7 @@
 import AppKit
 import AVFoundation
 import ApplicationServices
+import Carbon
 import Darwin
 import Foundation
 
@@ -29,6 +30,9 @@ struct SmershConfig: Equatable {
     var threads = 4
     var uiLang = "system"
     var updateCheck = 1
+    var toggleHotkey = HotkeyBinding.defaultToggle
+    var selectionHotkey = HotkeyBinding.defaultSelection
+    var pttHotkey = HotkeyBinding.defaultPushToTalk
 }
 
 @MainActor
@@ -50,6 +54,7 @@ final class AppModel: ObservableObject {
     private var configWork: DispatchWorkItem?
 
     private let fileManager = FileManager.default
+    private var pttHeld = false
 
     var homeURL: URL { fileManager.homeDirectoryForCurrentUser }
     var configURL: URL { homeURL.appendingPathComponent(".config/smersh/config") }
@@ -116,7 +121,70 @@ final class AppModel: ObservableObject {
     var axStatusText: String { axTrusted ? t("Разрешён") : t("Не выдан") }
 
     var version: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.1.2"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.2.1"
+    }
+
+    // MARK: - Hotkeys
+
+    var hotkeyBindings: [HotkeySlot: HotkeyBinding] {
+        bindings(from: config)
+    }
+
+    func binding(for slot: HotkeySlot) -> HotkeyBinding {
+        switch slot {
+        case .toggle: return config.toggleHotkey
+        case .selection: return config.selectionHotkey
+        case .pushToTalk: return config.pttHotkey
+        }
+    }
+
+    private func bindings(from cfg: SmershConfig) -> [HotkeySlot: HotkeyBinding] {
+        [
+            .toggle: cfg.toggleHotkey,
+            .selection: cfg.selectionHotkey,
+            .pushToTalk: cfg.pttHotkey,
+        ]
+    }
+
+    func setBinding(_ binding: HotkeyBinding, for slot: HotkeySlot) {
+        let core = HotkeyFormatter.commandFlag | HotkeyFormatter.optionFlag |
+                   HotkeyFormatter.controlFlag
+        guard binding.modifiers & core != 0 else {
+            hotkeyError = t("Нужен хотя бы один из ⌘, ⌥ или ⌃.")
+            return
+        }
+        var newConfig = config
+        switch slot {
+        case .toggle: newConfig.toggleHotkey = binding
+        case .selection: newConfig.selectionHotkey = binding
+        case .pushToTalk: newConfig.pttHotkey = binding
+        }
+        let newBindings = bindings(from: newConfig)
+        for other in HotkeySlot.allCases where other != slot {
+            if newBindings[other] == binding {
+                hotkeyError = String(format: t("Сочетание %@ уже используется другим действием."),
+                                     binding.display)
+                return
+            }
+        }
+        if let failure = HotkeyManager.shared.apply(newBindings) {
+            let failed = newBindings[failure.0] ?? binding
+            hotkeyError = String(format: t("Хоткей %@ занят другим приложением (%d)"),
+                                 failed.display, failure.1)
+            return
+        }
+        hotkeyError = nil
+        config = newConfig
+        applyConfig()
+    }
+
+    func resetBinding(for slot: HotkeySlot) {
+        setBinding(slot.defaultBinding, for: slot)
+    }
+
+    func hotkeyErrorMessage(slot: HotkeySlot, binding: HotkeyBinding,
+                            status: OSStatus) -> String {
+        String(format: t("Хоткей %@ занят другим приложением (%d)"), binding.display, status)
     }
 
     func t(_ russian: String) -> String {
@@ -138,6 +206,7 @@ final class AppModel: ObservableObject {
     func shutdown() {
         timer?.invalidate()
         timer = nil
+        pttHeld = false
         stopDaemon()
     }
 
@@ -160,6 +229,21 @@ final class AppModel: ObservableObject {
             case "threads": cfg.threads = Int(value) ?? cfg.threads
             case "ui_lang": cfg.uiLang = value
             case "update_check": cfg.updateCheck = Int(value) ?? cfg.updateCheck
+            case "hotkey_key":
+                if let code = UInt32(value) { cfg.toggleHotkey.keyCode = code }
+            case "hotkey_mods":
+                let mask = HotkeyBinding.parseModifiers(value)
+                if mask != 0 { cfg.toggleHotkey.modifiers = mask }
+            case "selection_key":
+                if let code = UInt32(value) { cfg.selectionHotkey.keyCode = code }
+            case "selection_mods":
+                let mask = HotkeyBinding.parseModifiers(value)
+                if mask != 0 { cfg.selectionHotkey.modifiers = mask }
+            case "ptt_key":
+                if let code = UInt32(value) { cfg.pttHotkey.keyCode = code }
+            case "ptt_mods":
+                let mask = HotkeyBinding.parseModifiers(value)
+                if mask != 0 { cfg.pttHotkey.modifiers = mask }
             default: break
             }
         }
@@ -188,6 +272,12 @@ final class AppModel: ObservableObject {
             threads=\(config.threads)
             ui_lang=\(config.uiLang)
             update_check=\(config.updateCheck)
+            hotkey_key=\(config.toggleHotkey.keyCode)
+            hotkey_mods=\(config.toggleHotkey.modifiersString)
+            selection_key=\(config.selectionHotkey.keyCode)
+            selection_mods=\(config.selectionHotkey.modifiersString)
+            ptt_key=\(config.pttHotkey.keyCode)
+            ptt_mods=\(config.pttHotkey.modifiersString)
             """
             try text.write(to: configURL, atomically: true, encoding: .utf8)
             if let pid = daemonPid, Darwin.kill(pid, 0) == 0 {
@@ -283,6 +373,32 @@ final class AppModel: ObservableObject {
 
     func handleHotkey() {
         toggle()
+    }
+
+    func handlePTTDown() {
+        guard !pttHeld else { return }
+        pttHeld = true
+        if state == .transcribing { return }
+        guard let pid = daemonPid, state != .stopped, Darwin.kill(pid, 0) == 0 else {
+            startDaemon()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                guard let self, self.pttHeld else { return }
+                self.sendDaemonSignal(SIGWINCH)
+            }
+            return
+        }
+        sendDaemonSignal(SIGWINCH)
+    }
+
+    func handlePTTUp() {
+        guard pttHeld else { return }
+        pttHeld = false
+        sendDaemonSignal(SIGURG)
+    }
+
+    private func sendDaemonSignal(_ signal: Int32) {
+        guard let pid = daemonPid, Darwin.kill(pid, 0) == 0 else { return }
+        Darwin.kill(pid, signal)
     }
 
     private func startTimer() {

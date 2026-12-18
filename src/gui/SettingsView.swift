@@ -3,6 +3,7 @@ import SwiftUI
 
 struct SettingsView: View {
     @ObservedObject var model: AppModel
+    @StateObject private var recorder = HotkeyRecorder()
 
     private var pasteBinding: Binding<Bool> {
         Binding(
@@ -40,14 +41,6 @@ struct SettingsView: View {
             }
 
             Section(model.t("Диктовка")) {
-                LabeledContent(model.t("Горячая клавиша")) {
-                    Text("⌥⌘R")
-                        .font(.system(.body, design: .rounded).weight(.semibold))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
-                }
-
                 Picker(model.t("Язык"), selection: $model.config.lang) {
                     Text(model.t("Русский")).tag("ru")
                     Text("English").tag("en")
@@ -57,6 +50,23 @@ struct SettingsView: View {
                 Stepper(value: $model.config.maxSeconds, in: 1...600, step: 5) {
                     Text(String(format: model.t("Максимальная длительность: %d с"),
                                 model.config.maxSeconds))
+                }
+            }
+
+            Section(model.t("Горячие клавиши")) {
+                hotkeyRow(slot: .toggle, title: model.t("Переключатель записи"))
+                hotkeyRow(slot: .pushToTalk, title: model.t("Push-to-talk (удержание)"))
+                hotkeyRow(slot: .selection, title: model.t("Палитра выделения"))
+                Text(model.t("Нажмите на поле и введите новое сочетание. Нужен хотя бы один из ⌘, ⌥ или ⌃; Esc отменяет."))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                Text(model.t("Push-to-talk: зажмите сочетание, чтобы говорить; отпустите — запись остановится."))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                if let error = model.hotkeyError {
+                    Text(error)
+                        .font(.footnote)
+                        .foregroundStyle(.red)
                 }
             }
 
@@ -123,11 +133,6 @@ struct SettingsView: View {
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
-                if let error = model.hotkeyError {
-                    Text(error)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
             }
 
             Section(model.t("Модель")) {
@@ -189,7 +194,35 @@ struct SettingsView: View {
         .onAppear {
             model.requestMicrophoneIfNeeded()
         }
+        .onDisappear {
+            recorder.cancel()
+        }
         .frame(minWidth: 600, minHeight: 560)
+    }
+
+    private func hotkeyRow(slot: HotkeySlot, title: String) -> some View {
+        LabeledContent(title) {
+            HStack(spacing: 6) {
+                Button {
+                    recorder.begin(slot)
+                } label: {
+                    Text(recorder.recording == slot
+                         ? model.t("Нажмите сочетание…")
+                         : model.binding(for: slot).display)
+                        .font(.system(.body, design: .rounded).weight(.semibold))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
+                }
+                .buttonStyle(.plain)
+                if model.binding(for: slot) != slot.defaultBinding {
+                    Button(model.t("Сбросить")) {
+                        model.resetBinding(for: slot)
+                    }
+                    .controlSize(.small)
+                }
+            }
+        }
     }
 
     private var updateStatusText: String {

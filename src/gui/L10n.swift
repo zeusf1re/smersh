@@ -29,6 +29,20 @@ enum L10n {
 
         "Диктовка": "Dictation",
         "Горячая клавиша": "Hotkey",
+        "Горячие клавиши": "Hotkeys",
+        "Переключатель записи": "Recording toggle",
+        "Push-to-talk (удержание)": "Push-to-talk (hold)",
+        "Палитра выделения": "Selection palette",
+        "Нажмите сочетание…": "Press shortcut…",
+        "Нажмите на поле и введите новое сочетание. Нужен хотя бы один из ⌘, ⌥ или ⌃; Esc отменяет.":
+            "Click a field and press a new shortcut. At least one of ⌘, ⌥, or ⌃ is required; Esc cancels.",
+        "Push-to-talk: зажмите сочетание, чтобы говорить; отпустите — запись остановится.":
+            "Push-to-talk: hold the shortcut to talk; release to stop recording.",
+        "Сочетание %@ уже используется другим действием.":
+            "The %@ shortcut is already used by another action.",
+        "Хоткей %@ занят другим приложением (%d)":
+            "The %@ hotkey is taken by another app (%d)",
+        "Нужен хотя бы один из ⌘, ⌥ или ⌃.": "Use at least one of ⌘, ⌥, or ⌃.",
         "Язык": "Language",
         "Русский": "Russian",
         "Определять автоматически": "Detect automatically",
