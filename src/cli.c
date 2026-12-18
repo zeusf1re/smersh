@@ -3,6 +3,7 @@
 // relative to its own path. No GUI, no microphone, no TCC prompts.
 
 #define _DARWIN_C_SOURCE
+#include <ctype.h>
 #include <errno.h>
 #include <libgen.h>
 #include <limits.h>
@@ -41,12 +42,13 @@ static void usage(FILE *out) {
         "smersh-cli " SMERSH_CLI_VERSION "\n"
         "\n"
         "Usage:\n"
-        "  smersh-cli transcribe FILE... [--lang CODE] [--format txt|srt|both]\n"
+        "  smersh-cli transcribe FILE... [--lang CODE] [--format LIST]\n"
         "                                  [--out DIR] [--prompt TEXT]\n"
+        "                                  [--stdout | --json]\n"
         "  smersh-cli history [-n N] [--query TEXT] [--json]\n"
         "  smersh-cli last [--json]\n"
-        "  smersh-cli status\n"
-        "  smersh-cli mode [clipboard|auto]\n"
+        "  smersh-cli status [--json]\n"
+        "  smersh-cli mode [clipboard|auto] [--json]\n"
         "  smersh-cli version\n"
         "\n"
         "Transcribes audio (wav, mp3, flac, ogg, m4a) and video (mp4, mov)\n"
@@ -56,13 +58,17 @@ static void usage(FILE *out) {
         "\n"
         "Options:\n"
         "  --lang CODE    Language code (ru, en, ...) or auto. Default: ru\n"
-        "  --format FMT   txt, srt or both. Default: both\n"
+        "  --format LIST  txt, srt, vtt, json; comma-separated, or both\n"
+        "                 (txt+srt, default) / all.\n"
         "  --out DIR      Output directory. Default: next to the input file\n"
+        "  --stdout       Print the transcript and write no files (single\n"
+        "                 file and single format).\n"
+        "  --json         Print a JSON summary instead of output paths.\n"
         "  --prompt TEXT  Initial whisper prompt; overrides vocab.txt.\n"
         "                 An empty string disables the prompt.\n"
         "  -n N           History entries to print (default 20, 0 = all).\n"
         "  --query TEXT   Filter history case-insensitively.\n"
-        "  --json         Print machine-readable JSON.\n"
+        "  --json         Print machine-readable JSON for any command.\n"
         "\n"
         "Replacements from ~/.config/smersh/replacements are applied to the\n"
         "transcript unless the file is missing or empty.\n"
@@ -243,12 +249,123 @@ static bool rewrite_output(const char *path, const SmershReplacements *replaceme
     return ok;
 }
 
+typedef struct {
+    bool want_txt;
+    bool want_srt;
+    bool want_vtt;
+    bool want_json;
+} FormatFlags;
+
+static int format_count(const FormatFlags *flags) {
+    return (flags->want_txt ? 1 : 0) + (flags->want_srt ? 1 : 0) +
+           (flags->want_vtt ? 1 : 0) + (flags->want_json ? 1 : 0);
+}
+
+static bool parse_format_list(const char *spec, FormatFlags *flags) {
+    memset(flags, 0, sizeof(*flags));
+    if (strcasecmp(spec, "both") == 0) {
+        spec = "txt,srt";
+    } else if (strcasecmp(spec, "all") == 0) {
+        spec = "txt,srt,vtt,json";
+    }
+    char *copy = strdup(spec);
+    if (copy == NULL) {
+        return false;
+    }
+    bool any = false;
+    bool ok = true;
+    char *save = NULL;
+    for (char *token = strtok_r(copy, ",", &save); token != NULL;
+         token = strtok_r(NULL, ",", &save)) {
+        while (*token != '\0' && isspace((unsigned char)*token)) token++;
+        char *tail = token + strlen(token);
+        while (tail > token && isspace((unsigned char)tail[-1])) *--tail = '\0';
+        if (strcasecmp(token, "txt") == 0) {
+            flags->want_txt = true;
+        } else if (strcasecmp(token, "srt") == 0) {
+            flags->want_srt = true;
+        } else if (strcasecmp(token, "vtt") == 0) {
+            flags->want_vtt = true;
+        } else if (strcasecmp(token, "json") == 0) {
+            flags->want_json = true;
+        } else if (*token != '\0') {
+            ok = false;
+            break;
+        }
+        any = true;
+    }
+    free(copy);
+    return ok && any;
+}
+
+typedef struct {
+    char *input;
+    bool ok;
+    int rc;
+    char *outputs[4];
+    int output_count;
+    const char *error;
+} CliResult;
+
+static void result_add_output(CliResult *result, const char *path) {
+    if (result->output_count >= 4) {
+        return;
+    }
+    char *copy = strdup(path);
+    if (copy != NULL) {
+        result->outputs[result->output_count++] = copy;
+    }
+}
+
+static void result_free(CliResult *result) {
+    free(result->input);
+    result->input = NULL;
+    for (int i = 0; i < result->output_count; i++) {
+        free(result->outputs[i]);
+        result->outputs[i] = NULL;
+    }
+    result->output_count = 0;
+}
+
+static bool rewrite_output(const char *path, const SmershReplacements *replacements,
+                           int kind);
+
+static void remove_outputs(const char *prefix, const FormatFlags *formats) {
+    if (formats->want_txt) {
+        char path[PATH_MAX];
+        snprintf(path, sizeof(path), "%s.txt", prefix);
+        unlink(path);
+    }
+    if (formats->want_srt) {
+        char path[PATH_MAX];
+        snprintf(path, sizeof(path), "%s.srt", prefix);
+        unlink(path);
+    }
+    if (formats->want_vtt) {
+        char path[PATH_MAX];
+        snprintf(path, sizeof(path), "%s.vtt", prefix);
+        unlink(path);
+    }
+    if (formats->want_json) {
+        char path[PATH_MAX];
+        snprintf(path, sizeof(path), "%s.json", prefix);
+        unlink(path);
+    }
+}
+
 static int transcribe_one(const char *input, const char *lang,
-                          const char *format, const char *out_dir,
-                          const char *prompt, const SmershReplacements *replacements) {
+                          const FormatFlags *formats, const char *out_dir,
+                          bool stdout_mode, const char *prompt,
+                          const SmershReplacements *replacements, CliResult *result) {
+    memset(result, 0, sizeof(*result));
+    result->input = strdup(input);
+    result->rc = 1;
+
     if (!file_exists(input)) {
         fprintf(stderr, "smersh-cli: no such file: %s\n", input);
-        return 2;
+        result->rc = 2;
+        result->error = "no such file";
+        return result->rc;
     }
 
     const char *ext = extension(input);
@@ -264,7 +381,8 @@ static int transcribe_one(const char *input, const char *lang,
         int fd = mkstemps(template, 4);
         if (fd < 0) {
             fprintf(stderr, "smersh-cli: could not create temporary file\n");
-            return 1;
+            result->error = "could not create temporary file";
+            return result->rc;
         }
         close(fd);
         snprintf(temp_wav, sizeof(temp_wav), "%s", template);
@@ -276,58 +394,82 @@ static int transcribe_one(const char *input, const char *lang,
         if (run_wait(af_argv, true) != 0 || !file_exists(temp_wav)) {
             fprintf(stderr, "smersh-cli: could not extract audio from %s\n", input);
             unlink(temp_wav);
-            return 1;
+            result->error = "could not extract audio";
+            return result->rc;
         }
         snprintf(source, sizeof(source), "%s", temp_wav);
         has_temp = true;
     } else if (!is_audio(ext)) {
         fprintf(stderr, "smersh-cli: unsupported format: %s\n", ext);
-        return 2;
+        result->rc = 2;
+        result->error = "unsupported format";
+        return result->rc;
     }
 
     const char *whisper = whisper_path();
     if (whisper == NULL) {
         fprintf(stderr, "smersh-cli: whisper-cli not found\n");
         if (has_temp) unlink(temp_wav);
-        return 1;
+        result->error = "whisper-cli not found";
+        return result->rc;
     }
     const char *model = model_path();
     if (model == NULL) {
         fprintf(stderr, "smersh-cli: whisper model not found\n");
         if (has_temp) unlink(temp_wav);
-        return 1;
-    }
-
-    char base[PATH_MAX];
-    char base_copy[PATH_MAX];
-    snprintf(base_copy, sizeof(base_copy), "%s", input);
-    snprintf(base, sizeof(base), "%s", basename(base_copy));
-    char *dot = strrchr(base, '.');
-    if (dot != NULL) {
-        *dot = '\0';
-    }
-
-    char directory[PATH_MAX];
-    if (out_dir != NULL && out_dir[0] != '\0') {
-        snprintf(directory, sizeof(directory), "%s", out_dir);
-        if (!ensure_dir(directory)) {
-            fprintf(stderr, "smersh-cli: could not create output directory: %s\n", directory);
-            if (has_temp) unlink(temp_wav);
-            return 1;
-        }
-    } else {
-        char input_copy[PATH_MAX];
-        snprintf(input_copy, sizeof(input_copy), "%s", input);
-        snprintf(directory, sizeof(directory), "%s", dirname(input_copy));
+        result->error = "whisper model not found";
+        return result->rc;
     }
 
     char prefix[PATH_MAX];
-    snprintf(prefix, sizeof(prefix), "%s/%s", directory, base);
+    bool temp_prefix = false;
+    if (stdout_mode) {
+        const char *tmp = getenv("TMPDIR");
+        if (tmp == NULL || tmp[0] == '\0') {
+            tmp = "/tmp";
+        }
+        char template[PATH_MAX];
+        size_t n = strlen(tmp);
+        snprintf(template, sizeof(template), "%s%ssmersh-cli-XXXXXX", tmp,
+                 (n > 0 && tmp[n - 1] == '/') ? "" : "/");
+        int fd = mkstemp(template);
+        if (fd < 0) {
+            fprintf(stderr, "smersh-cli: could not create temporary output\n");
+            if (has_temp) unlink(temp_wav);
+            result->error = "could not create temporary output";
+            return result->rc;
+        }
+        close(fd);
+        unlink(template);
+        snprintf(prefix, sizeof(prefix), "%s", template);
+        temp_prefix = true;
+    } else {
+        char base[PATH_MAX];
+        char base_copy[PATH_MAX];
+        snprintf(base_copy, sizeof(base_copy), "%s", input);
+        snprintf(base, sizeof(base), "%s", basename(base_copy));
+        char *dot = strrchr(base, '.');
+        if (dot != NULL) {
+            *dot = '\0';
+        }
+        char directory[PATH_MAX];
+        if (out_dir != NULL && out_dir[0] != '\0') {
+            snprintf(directory, sizeof(directory), "%s", out_dir);
+            if (!ensure_dir(directory)) {
+                fprintf(stderr, "smersh-cli: could not create output directory: %s\n", directory);
+                if (has_temp) unlink(temp_wav);
+                result->error = "could not create output directory";
+                return result->rc;
+            }
+        } else {
+            char input_copy[PATH_MAX];
+            snprintf(input_copy, sizeof(input_copy), "%s", input);
+            snprintf(directory, sizeof(directory), "%s", dirname(input_copy));
+        }
+        snprintf(prefix, sizeof(prefix), "%s/%s", directory, base);
+    }
 
-    bool want_txt = strcmp(format, "srt") != 0;
-    bool want_srt = strcmp(format, "txt") != 0;
-
-    char *whisper_argv[20];
+    char *whisper_argv[24];
     int argc = 0;
     whisper_argv[argc++] = (char *)whisper;
     whisper_argv[argc++] = "-m";
@@ -339,8 +481,10 @@ static int transcribe_one(const char *input, const char *lang,
     whisper_argv[argc++] = "-of";
     whisper_argv[argc++] = prefix;
     whisper_argv[argc++] = "-nt";
-    if (want_txt) whisper_argv[argc++] = "-otxt";
-    if (want_srt) whisper_argv[argc++] = "-osrt";
+    if (formats->want_txt) whisper_argv[argc++] = "-otxt";
+    if (formats->want_srt) whisper_argv[argc++] = "-osrt";
+    if (formats->want_vtt) whisper_argv[argc++] = "-ovtt";
+    if (formats->want_json) whisper_argv[argc++] = "-oj";
     if (prompt != NULL && prompt[0] != '\0') {
         whisper_argv[argc++] = "--prompt";
         whisper_argv[argc++] = (char *)prompt;
@@ -353,25 +497,49 @@ static int transcribe_one(const char *input, const char *lang,
     }
     if (rc != 0) {
         fprintf(stderr, "smersh-cli: transcription failed for %s\n", input);
-        return 1;
+        if (temp_prefix) remove_outputs(prefix, formats);
+        result->error = "transcription failed";
+        return result->rc;
     }
 
-    if (want_txt) {
-        char txt[PATH_MAX];
-        snprintf(txt, sizeof(txt), "%s.txt", prefix);
-        if (file_exists(txt)) {
-            rewrite_output(txt, replacements, 0);
-            printf("%s\n", txt);
+    const char *extensions[4] = { "txt", "srt", "vtt", "json" };
+    const bool want[4] = {
+        formats->want_txt, formats->want_srt, formats->want_vtt, formats->want_json
+    };
+    for (int i = 0; i < 4; i++) {
+        if (!want[i]) {
+            continue;
+        }
+        char path[PATH_MAX];
+        snprintf(path, sizeof(path), "%s.%s", prefix, extensions[i]);
+        if (!file_exists(path)) {
+            if (temp_prefix) {
+                fprintf(stderr, "smersh-cli: no %s output was produced\n", extensions[i]);
+                remove_outputs(prefix, formats);
+                result->error = "missing output";
+                return result->rc;
+            }
+            continue;
+        }
+        rewrite_output(path, replacements, i);
+        if (temp_prefix) {
+            size_t length = 0;
+            char *data = vocab_read_file(path, &length);
+            if (data != NULL) {
+                fwrite(data, 1, length, stdout);
+                if (length > 0 && data[length - 1] != '\n') {
+                    fputc('\n', stdout);
+                }
+                free(data);
+            }
+            unlink(path);
+        } else {
+            result_add_output(result, path);
         }
     }
-    if (want_srt) {
-        char srt[PATH_MAX];
-        snprintf(srt, sizeof(srt), "%s.srt", prefix);
-        if (file_exists(srt)) {
-            rewrite_output(srt, replacements, 1);
-            printf("%s\n", srt);
-        }
-    }
+
+    result->ok = true;
+    result->rc = 0;
     return 0;
 }
 
@@ -408,36 +576,74 @@ static char *read_file(const char *path) {
     return buffer;
 }
 
-static int command_status(void) {
+static int command_status(int argc, char **argv) {
+    bool json_output = false;
+    for (int i = 2; i < argc; i++) {
+        if (strcmp(argv[i], "--json") == 0) {
+            json_output = true;
+        } else if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
+            usage(stdout);
+            return 0;
+        } else {
+            fprintf(stderr, "smersh-cli: unknown option for status: %s\n", argv[i]);
+            return 2;
+        }
+    }
     const char *home = getenv("HOME");
     char path[PATH_MAX];
     snprintf(path, sizeof(path), "%s/.local/state/smersh/status.json", home ? home : "/tmp");
     char *text = read_file(path);
-    if (text == NULL) {
-        printf("state=stopped\n");
-        return 0;
-    }
-    const char *state = strstr(text, "\"state\"");
-    char value[32] = "unknown";
-    if (state != NULL) {
-        const char *colon = strchr(state, ':');
-        const char *quote = colon ? strchr(colon, '"') : NULL;
-        if (quote != NULL) {
-            const char *end = strchr(quote + 1, '"');
-            if (end != NULL) {
-                size_t length = (size_t)(end - quote - 1);
-                if (length >= sizeof(value)) length = sizeof(value) - 1;
-                memcpy(value, quote + 1, length);
-                value[length] = '\0';
+    char value[32] = "stopped";
+    long pid = 0;
+    if (text != NULL) {
+        const char *state = strstr(text, "\"state\"");
+        if (state != NULL) {
+            const char *colon = strchr(state, ':');
+            const char *quote = colon ? strchr(colon, '"') : NULL;
+            if (quote != NULL) {
+                const char *end = strchr(quote + 1, '"');
+                if (end != NULL) {
+                    size_t length = (size_t)(end - quote - 1);
+                    if (length >= sizeof(value)) length = sizeof(value) - 1;
+                    memcpy(value, quote + 1, length);
+                    value[length] = '\0';
+                }
             }
         }
+        const char *pid_key = strstr(text, "\"pid\"");
+        if (pid_key != NULL) {
+            const char *colon = strchr(pid_key, ':');
+            if (colon != NULL) {
+                pid = strtol(colon + 1, NULL, 10);
+            }
+        }
+        free(text);
     }
-    printf("state=%s\n", value);
-    free(text);
+    if (json_output) {
+        printf("{\"state\":\"%s\",\"pid\":%ld}\n", value, pid);
+    } else {
+        printf("state=%s\n", value);
+    }
     return 0;
 }
 
-static int command_mode(const char *wanted) {
+static int command_mode(int argc, char **argv) {
+    const char *wanted = NULL;
+    bool json_output = false;
+    for (int i = 2; i < argc; i++) {
+        if (strcmp(argv[i], "--json") == 0) {
+            json_output = true;
+        } else if (argv[i][0] == '-') {
+            fprintf(stderr, "smersh-cli: unknown option for mode: %s\n", argv[i]);
+            return 2;
+        } else if (wanted == NULL) {
+            wanted = argv[i];
+        } else {
+            fprintf(stderr, "smersh-cli: unexpected argument: %s\n", argv[i]);
+            return 2;
+        }
+    }
+
     const char *path = config_path();
     char *text = read_file(path);
     if (text == NULL) {
@@ -458,7 +664,11 @@ static int command_mode(const char *wanted) {
             }
             line = next ? next + 1 : NULL;
         }
-        printf("mode=%s\n", paste != 0 ? "auto" : "clipboard");
+        if (json_output) {
+            printf("{\"mode\":\"%s\"}\n", paste != 0 ? "auto" : "clipboard");
+        } else {
+            printf("mode=%s\n", paste != 0 ? "auto" : "clipboard");
+        }
         free(text);
         return 0;
     }
@@ -543,10 +753,13 @@ static int command_mode(const char *wanted) {
         free(status_text);
     }
 
-    printf("mode=%s\n", paste != 0 ? "auto" : "clipboard");
+    if (json_output) {
+        printf("{\"mode\":\"%s\"}\n", paste != 0 ? "auto" : "clipboard");
+    } else {
+        printf("mode=%s\n", paste != 0 ? "auto" : "clipboard");
+    }
     return 0;
 }
-
 
 #define HISTORY_DEFAULT_LIMIT 20
 
@@ -987,7 +1200,7 @@ int main(int argc, char **argv) {
 
     const char *command = argv[1];
     if (strcmp(command, "version") == 0 || strcmp(command, "--version") == 0) {
-        printf("smersh-cli %s\n", SMERSH_CLI_VERSION);
+        printf("smersh-cli " SMERSH_CLI_VERSION "\n");
         return 0;
     }
     if (strcmp(command, "help") == 0 || strcmp(command, "--help") == 0 ||
@@ -1002,10 +1215,10 @@ int main(int argc, char **argv) {
         return command_last(argc, argv);
     }
     if (strcmp(command, "status") == 0) {
-        return command_status();
+        return command_status(argc, argv);
     }
     if (strcmp(command, "mode") == 0) {
-        return command_mode(argc >= 3 ? argv[2] : NULL);
+        return command_mode(argc, argv);
     }
     if (strcmp(command, "transcribe") != 0) {
         fprintf(stderr, "smersh-cli: unknown command: %s\n", command);
@@ -1014,10 +1227,13 @@ int main(int argc, char **argv) {
     }
 
     const char *lang = "ru";
-    const char *format = "both";
+    const char *format_spec = "both";
+    bool format_specified = false;
     const char *out_dir = NULL;
     const char *prompt_override = NULL;
     bool custom_prompt = false;
+    bool stdout_mode = false;
+    bool json_output = false;
     const char **files = calloc((size_t)argc, sizeof(char *));
     int file_count = 0;
     if (files == NULL) {
@@ -1029,12 +1245,17 @@ int main(int argc, char **argv) {
         if (strcmp(arg, "--lang") == 0 && index + 1 < argc) {
             lang = argv[++index];
         } else if (strcmp(arg, "--format") == 0 && index + 1 < argc) {
-            format = argv[++index];
+            format_spec = argv[++index];
+            format_specified = true;
         } else if (strcmp(arg, "--out") == 0 && index + 1 < argc) {
             out_dir = argv[++index];
         } else if (strcmp(arg, "--prompt") == 0 && index + 1 < argc) {
             prompt_override = argv[++index];
             custom_prompt = true;
+        } else if (strcmp(arg, "--stdout") == 0) {
+            stdout_mode = true;
+        } else if (strcmp(arg, "--json") == 0) {
+            json_output = true;
         } else if (arg[0] == '-') {
             fprintf(stderr, "smersh-cli: unknown option: %s\n", arg);
             free(files);
@@ -1049,9 +1270,33 @@ int main(int argc, char **argv) {
         free(files);
         return 2;
     }
-    if (strcmp(format, "txt") != 0 && strcmp(format, "srt") != 0 &&
-        strcmp(format, "both") != 0) {
-        fprintf(stderr, "smersh-cli: format must be txt, srt or both\n");
+    if (stdout_mode && json_output) {
+        fprintf(stderr, "smersh-cli: --stdout and --json cannot be combined\n");
+        free(files);
+        return 2;
+    }
+    if (stdout_mode && out_dir != NULL) {
+        fprintf(stderr, "smersh-cli: --out cannot be used with --stdout\n");
+        free(files);
+        return 2;
+    }
+    if (stdout_mode && file_count != 1) {
+        fprintf(stderr, "smersh-cli: --stdout requires exactly one input file\n");
+        free(files);
+        return 2;
+    }
+
+    FormatFlags formats;
+    if (stdout_mode && !format_specified) {
+        memset(&formats, 0, sizeof(formats));
+        formats.want_txt = true;
+    } else if (!parse_format_list(format_spec, &formats)) {
+        fprintf(stderr, "smersh-cli: format must be txt, srt, vtt, json, both, all or a comma-separated list\n");
+        free(files);
+        return 2;
+    }
+    if (stdout_mode && format_count(&formats) != 1) {
+        fprintf(stderr, "smersh-cli: --stdout requires a single format (txt, srt, vtt or json)\n");
         free(files);
         return 2;
     }
@@ -1070,13 +1315,62 @@ int main(int argc, char **argv) {
         replacements.count = 0;
     }
 
+    CliResult *results = calloc((size_t)file_count, sizeof(CliResult));
+    if (results == NULL) {
+        replacements_free(&replacements);
+        free(prompt);
+        free(files);
+        return 1;
+    }
+
     int result = 0;
     for (int index = 0; index < file_count; index++) {
-        int rc = transcribe_one(files[index], lang, format, out_dir, prompt, &replacements);
+        int rc = transcribe_one(files[index], lang, &formats, out_dir, stdout_mode,
+                                prompt, &replacements, &results[index]);
         if (rc != 0 && result == 0) {
             result = rc;
         }
     }
+
+    if (json_output) {
+        printf("{\"ok\":%s,\"files\":[", result == 0 ? "true" : "false");
+        for (int index = 0; index < file_count; index++) {
+            if (index > 0) {
+                fputc(',', stdout);
+            }
+            CliResult *item = &results[index];
+            fputs("{\"input\":", stdout);
+            json_print_string(stdout, item->input != NULL ? item->input : "");
+            printf(",\"ok\":%s", item->ok ? "true" : "false");
+            if (item->ok) {
+                fputs(",\"outputs\":[", stdout);
+                for (int out = 0; out < item->output_count; out++) {
+                    if (out > 0) {
+                        fputc(',', stdout);
+                    }
+                    json_print_string(stdout, item->outputs[out]);
+                }
+                fputc(']', stdout);
+            } else {
+                fputs(",\"error\":", stdout);
+                json_print_string(stdout, item->error != NULL ? item->error : "failed");
+                printf(",\"code\":%d", item->rc);
+            }
+            fputc('}', stdout);
+        }
+        fputs("]}\n", stdout);
+    } else if (!stdout_mode) {
+        for (int index = 0; index < file_count; index++) {
+            for (int out = 0; out < results[index].output_count; out++) {
+                printf("%s\n", results[index].outputs[out]);
+            }
+        }
+    }
+
+    for (int index = 0; index < file_count; index++) {
+        result_free(&results[index]);
+    }
+    free(results);
     replacements_free(&replacements);
     free(prompt);
     free(files);
