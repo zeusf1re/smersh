@@ -18,6 +18,8 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "vocab.h"
+
 #define SMERSH_CLI_VERSION "1.0"
 
 static char g_exe_dir[PATH_MAX];
@@ -39,7 +41,7 @@ static void usage(FILE *out) {
         "\n"
         "Usage:\n"
         "  smersh-cli transcribe FILE... [--lang CODE] [--format txt|srt|both]\n"
-        "                                  [--out DIR]\n"
+        "                                  [--out DIR] [--prompt TEXT]\n"
         "  smersh-cli status\n"
         "  smersh-cli mode [clipboard|auto]\n"
         "  smersh-cli version\n"
@@ -53,6 +55,11 @@ static void usage(FILE *out) {
         "  --lang CODE    Language code (ru, en, ...) or auto. Default: ru\n"
         "  --format FMT   txt, srt or both. Default: both\n"
         "  --out DIR      Output directory. Default: next to the input file\n"
+        "  --prompt TEXT  Initial whisper prompt; overrides vocab.txt.\n"
+        "                 An empty string disables the prompt.\n"
+        "\n"
+        "Replacements from ~/.config/smersh/replacements are applied to the\n"
+        "transcript unless the file is missing or empty.\n"
         "\n"
         "Environment:\n"
         "  SMERSH_WHISPER  Path to whisper-cli (default: next to this binary)\n"
@@ -199,8 +206,40 @@ static bool ensure_dir(const char *path) {
     return mkdir(path, 0755) == 0 || errno == EEXIST;
 }
 
+static bool rewrite_output(const char *path, const SmershReplacements *replacements,
+                           int kind) {
+    if (replacements == NULL || replacements->count == 0) {
+        return true;
+    }
+    size_t length = 0;
+    char *data = vocab_read_file(path, &length);
+    if (data == NULL) {
+        return false;
+    }
+    char *out = NULL;
+    if (kind == 0) {
+        out = replacements_apply(replacements, data);
+    } else if (kind == 1) {
+        out = replacements_apply_subtitles(replacements, data, false);
+    } else if (kind == 2) {
+        out = replacements_apply_subtitles(replacements, data, true);
+    } else {
+        out = replacements_apply_json(replacements, data);
+    }
+    bool ok = true;
+    if (out != NULL) {
+        if (strcmp(out, data) != 0) {
+            ok = vocab_write_file(path, out, strlen(out));
+        }
+        free(out);
+    }
+    free(data);
+    return ok;
+}
+
 static int transcribe_one(const char *input, const char *lang,
-                          const char *format, const char *out_dir) {
+                          const char *format, const char *out_dir,
+                          const char *prompt, const SmershReplacements *replacements) {
     if (!file_exists(input)) {
         fprintf(stderr, "smersh-cli: no such file: %s\n", input);
         return 2;
@@ -282,7 +321,7 @@ static int transcribe_one(const char *input, const char *lang,
     bool want_txt = strcmp(format, "srt") != 0;
     bool want_srt = strcmp(format, "txt") != 0;
 
-    char *whisper_argv[16];
+    char *whisper_argv[20];
     int argc = 0;
     whisper_argv[argc++] = (char *)whisper;
     whisper_argv[argc++] = "-m";
@@ -296,6 +335,10 @@ static int transcribe_one(const char *input, const char *lang,
     whisper_argv[argc++] = "-nt";
     if (want_txt) whisper_argv[argc++] = "-otxt";
     if (want_srt) whisper_argv[argc++] = "-osrt";
+    if (prompt != NULL && prompt[0] != '\0') {
+        whisper_argv[argc++] = "--prompt";
+        whisper_argv[argc++] = (char *)prompt;
+    }
     whisper_argv[argc] = NULL;
 
     int rc = run_wait(whisper_argv, true);
@@ -310,12 +353,18 @@ static int transcribe_one(const char *input, const char *lang,
     if (want_txt) {
         char txt[PATH_MAX];
         snprintf(txt, sizeof(txt), "%s.txt", prefix);
-        if (file_exists(txt)) printf("%s\n", txt);
+        if (file_exists(txt)) {
+            rewrite_output(txt, replacements, 0);
+            printf("%s\n", txt);
+        }
     }
     if (want_srt) {
         char srt[PATH_MAX];
         snprintf(srt, sizeof(srt), "%s.srt", prefix);
-        if (file_exists(srt)) printf("%s\n", srt);
+        if (file_exists(srt)) {
+            rewrite_output(srt, replacements, 1);
+            printf("%s\n", srt);
+        }
     }
     return 0;
 }
@@ -527,6 +576,8 @@ int main(int argc, char **argv) {
     const char *lang = "ru";
     const char *format = "both";
     const char *out_dir = NULL;
+    const char *prompt_override = NULL;
+    bool custom_prompt = false;
     const char **files = calloc((size_t)argc, sizeof(char *));
     int file_count = 0;
     if (files == NULL) {
@@ -541,6 +592,9 @@ int main(int argc, char **argv) {
             format = argv[++index];
         } else if (strcmp(arg, "--out") == 0 && index + 1 < argc) {
             out_dir = argv[++index];
+        } else if (strcmp(arg, "--prompt") == 0 && index + 1 < argc) {
+            prompt_override = argv[++index];
+            custom_prompt = true;
         } else if (arg[0] == '-') {
             fprintf(stderr, "smersh-cli: unknown option: %s\n", arg);
             free(files);
@@ -562,13 +616,29 @@ int main(int argc, char **argv) {
         return 2;
     }
 
+    char *prompt = NULL;
+    if (custom_prompt) {
+        if (prompt_override != NULL && prompt_override[0] != '\0') {
+            prompt = strdup(prompt_override);
+        }
+    } else {
+        prompt = vocab_read_prompt();
+    }
+    SmershReplacements replacements;
+    if (!replacements_load(&replacements)) {
+        replacements.items = NULL;
+        replacements.count = 0;
+    }
+
     int result = 0;
     for (int index = 0; index < file_count; index++) {
-        int rc = transcribe_one(files[index], lang, format, out_dir);
+        int rc = transcribe_one(files[index], lang, format, out_dir, prompt, &replacements);
         if (rc != 0 && result == 0) {
             result = rc;
         }
     }
+    replacements_free(&replacements);
+    free(prompt);
     free(files);
     return result;
 }

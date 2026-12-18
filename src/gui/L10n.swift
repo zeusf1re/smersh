@@ -97,6 +97,25 @@ enum L10n {
         "Показать": "Show",
         "Не найден smersh-cli в бандле.": "smersh-cli is missing from the bundle.",
 
+        "Словарь и замены": "Vocabulary & replacements",
+        "Список терминов для подсказки whisper и правила замены после распознавания.":
+            "Term list for the whisper prompt and replacement rules applied after recognition.",
+        "Открыть словарь…": "Open vocabulary…",
+        "Подсказка помогает whisper правильно писать имена, проекты и термины.":
+            "The prompt helps whisper spell names, projects, and terms correctly.",
+        "Подсказка для whisper": "Whisper prompt",
+        "Замены после распознавания": "Post-recognition replacements",
+        "Применяются по порядку сверху вниз; регистр учитывается.":
+            "Applied top to bottom; case-sensitive.",
+        "Было": "From",
+        "Стало": "To",
+        "Добавить замену": "Add replacement",
+        "Удалить": "Remove",
+        "Сохранено": "Saved",
+        "Файлы: ~/.config/smersh/vocab.txt и ~/.config/smersh/replacements":
+            "Files: ~/.config/smersh/vocab.txt and ~/.config/smersh/replacements",
+        "Не удалось сохранить словарь: %@": "Could not save the vocabulary: %@",
+
         "Обновления": "Updates",
         "Проверять обновления автоматически": "Check for updates automatically",
         "Проверить обновления": "Check for updates",

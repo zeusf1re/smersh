@@ -21,6 +21,7 @@
 #include <unistd.h>
 
 #include "common.h"
+#include "vocab.h"
 
 extern char **environ;
 
@@ -329,7 +330,11 @@ static bool start_transcription(bool force_cpu) {
     g_tr_cpu = force_cpu || getenv("SMERSH_FORCE_CPU") != NULL;
     char threads[16];
     snprintf(threads, sizeof(threads), "%d", g_cfg.threads);
-    const char *argv[16];
+    char *prompt = vocab_read_prompt();
+    if (prompt != NULL) {
+        log_info("vocab prompt: %zu chars", strlen(prompt));
+    }
+    const char *argv[20];
     int n = 0;
     argv[n++] = g_cfg.whisper;
     argv[n++] = "-m";
@@ -346,6 +351,10 @@ static bool start_transcription(bool force_cpu) {
     argv[n++] = "-nt";
     argv[n++] = "-np";
     argv[n++] = "-sns";
+    if (prompt != NULL && prompt[0] != '\0') {
+        argv[n++] = "--prompt";
+        argv[n++] = prompt;
+    }
     argv[n] = NULL;
 
     posix_spawn_file_actions_t actions;
@@ -359,6 +368,7 @@ static bool start_transcription(bool force_cpu) {
     pid_t pid = 0;
     int rc = posix_spawn(&pid, g_cfg.whisper, &actions, NULL, (char *const *)argv, environ);
     posix_spawn_file_actions_destroy(&actions);
+    free(prompt);
     if (rc != 0) {
         log_error("cannot start whisper-cli: %s", strerror(rc));
         notify(tr("Не удалось запустить распознавание.", "Could not start recognition."));
@@ -417,6 +427,20 @@ static void finish_transcription(int status) {
     char *raw = read_text_file(g_tr_out_path, NULL);
     char *text = clean_transcript(raw);
     free(raw);
+    if (text != NULL && text[0] != '\0') {
+        SmershReplacements rules;
+        if (replacements_load(&rules) && rules.count > 0) {
+            char *replaced = replacements_apply(&rules, text);
+            if (replaced != NULL) {
+                if (strcmp(replaced, text) != 0) {
+                    log_info("applied %zu replacement rule(s)", rules.count);
+                }
+                free(text);
+                text = replaced;
+            }
+        }
+        replacements_free(&rules);
+    }
     if (text == NULL || text[0] == '\0') {
         log_info("transcription finished in %.2f s: no speech", elapsed);
         free(text);

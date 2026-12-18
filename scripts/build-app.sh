@@ -23,7 +23,7 @@ mkdir -p "$BUILD"
 echo "build: compiling smersh-daemon"
 # shellcheck disable=SC2086
 $CC $CFLAGS \
-    "$ROOT/src/smersh.c" "$ROOT/src/util.c" \
+    "$ROOT/src/smersh.c" "$ROOT/src/util.c" "$ROOT/src/vocab.c" \
     -o "$BUILD/smersh-daemon" \
     -framework CoreFoundation
 
@@ -44,7 +44,7 @@ $CC $OBJCFLAGS \
 echo "build: compiling smersh-cli"
 # shellcheck disable=SC2086
 $CC $CFLAGS \
-    "$ROOT/src/cli.c" \
+    "$ROOT/src/cli.c" "$ROOT/src/vocab.c" \
     -o "$BUILD/smersh-cli"
 
 echo "build: compiling SwiftUI app"

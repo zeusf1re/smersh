@@ -538,6 +538,10 @@ final class AppModel: ObservableObject {
         TranscribeWindowController.shared.show()
     }
 
+    func showVocabularyWindow() {
+        VocabularyWindowController.shared.show()
+    }
+
     func showWindow() {
         SmershWindowController.shared.show()
     }

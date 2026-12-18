@@ -158,6 +158,15 @@ struct SettingsView: View {
                 }
             }
 
+            Section(model.t("Словарь и замены")) {
+                Text(model.t("Список терминов для подсказки whisper и правила замены после распознавания."))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                Button(model.t("Открыть словарь…")) {
+                    model.showVocabularyWindow()
+                }
+            }
+
             Section(model.t("Обновления")) {
                 Toggle(model.t("Проверять обновления автоматически"), isOn: Binding(
                     get: { model.config.updateCheck != 0 },
