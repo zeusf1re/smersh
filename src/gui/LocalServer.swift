@@ -330,9 +330,36 @@ private final class LocalServerCore {
             return TranscribeOutcome(ok: false, text: "", error: "transcription failed")
         }
         guard let data = try? Data(contentsOf: outputURL), !data.isEmpty else {
-            return TranscribeOutcome(ok: false, text: "", error: "transcription failed")
+            return TranscribeOutcome(ok: false, text: "", error: "no speech recognized")
         }
-        return TranscribeOutcome(ok: true, text: String(decoding: data, as: UTF8.self), error: nil)
+        let text = String(decoding: data, as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else {
+            return TranscribeOutcome(ok: false, text: "", error: "no speech recognized")
+        }
+        if Self.isNoiseTranscript(text) {
+            return TranscribeOutcome(ok: false, text: "", error: "no speech recognized")
+        }
+        return TranscribeOutcome(ok: true, text: text, error: nil)
+    }
+
+    private static func isNoiseTranscript(_ text: String) -> Bool {
+        if text.rangeOfCharacter(from: .alphanumerics) == nil {
+            return true
+        }
+        if text.hasPrefix("[") && text.hasSuffix("]") {
+            return true
+        }
+        let lowered = text.lowercased()
+        let known: Set<String> = [
+            "[blank_audio]", "(music)", "[music]", "[музыка]", "[аплодисменты]",
+            "продолжение следует...", "продолжение следует",
+            "субтитры создавал dimatorzok", "субтитры делал dimatorzok",
+            "субтитры создал dimatorzok", "редактор субтитров а.синецкая",
+            "корректор а.синецкая", "спасибо за просмотр!", "спасибо за просмотр",
+            "подписывайтесь на канал", "amara.org", "www.amara.org",
+        ]
+        return known.contains(lowered)
     }
 }
 
