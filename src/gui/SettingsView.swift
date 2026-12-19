@@ -4,6 +4,7 @@ import SwiftUI
 struct SettingsView: View {
     @ObservedObject var model: AppModel
     @StateObject private var recorder = HotkeyRecorder()
+    @ObservedObject private var localServer = LocalServer.shared
 
     private var pasteBinding: Binding<Bool> {
         Binding(
@@ -189,6 +190,59 @@ struct SettingsView: View {
                 }
             }
 
+            Section(model.t("Wi-Fi link")) {
+                Toggle(model.t("Wi-Fi link"), isOn: Binding(
+                    get: { model.config.netEnabled != 0 },
+                    set: { model.setLocalLinkEnabled($0) }
+                ))
+                if model.config.netEnabled != 0 {
+                    HStack {
+                        Text(linkStatusText)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        if localServer.state == .starting {
+                            ProgressView().controlSize(.small)
+                        }
+                    }
+                    if localServer.state == .running {
+                        if localServer.addresses.isEmpty {
+                            Text(model.t("Не найден Wi-Fi-адрес. Подключите Mac к Wi-Fi и откройте настройки заново."))
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        } else {
+                            VStack(alignment: .leading, spacing: 2) {
+                                ForEach(localServer.addresses, id: \.self) { address in
+                                    Text(address)
+                                        .font(.system(.body, design: .monospaced))
+                                        .textSelection(.enabled)
+                                }
+                            }
+                        }
+                        LabeledContent(model.t("Токен доступа")) {
+                            HStack(spacing: 6) {
+                                Text(model.config.netToken)
+                                    .font(.system(.body, design: .monospaced))
+                                    .textSelection(.enabled)
+                                Button(model.t("Скопировать")) {
+                                    NSPasteboard.general.clearContents()
+                                    NSPasteboard.general.setString(model.config.netToken,
+                                                                  forType: .string)
+                                }
+                                Button(model.t("Новый токен")) {
+                                    model.regenerateNetToken()
+                                }
+                            }
+                        }
+                        Text(model.t("На iPhone откройте Smersh в той же Wi-Fi сети и введите этот токен. Для Shortcuts отправьте аудио POST-запросом на /v1/transcribe с заголовком Authorization: Bearer <token>."))
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Text(model.t("Приём аудио с iPhone по Wi-Fi. Облако не используется."))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+
             Section(model.t("Обновления")) {
                 Toggle(model.t("Проверять обновления автоматически"), isOn: Binding(
                     get: { model.config.updateCheck != 0 },
@@ -224,6 +278,9 @@ struct SettingsView: View {
         }
         .onAppear {
             model.requestMicrophoneIfNeeded()
+            if localServer.state == .running {
+                localServer.refreshAddresses()
+            }
         }
         .onDisappear {
             recorder.cancel()
@@ -253,6 +310,21 @@ struct SettingsView: View {
                     .controlSize(.small)
                 }
             }
+        }
+    }
+
+    private var linkStatusText: String {
+        switch localServer.state {
+        case .off:
+            return model.t("Выключено")
+        case .starting:
+            return model.t("Запуск…")
+        case .running:
+            return localServer.busy
+                ? model.t("Работает (идёт распознавание)")
+                : model.t("Работает")
+        case .failed(let message):
+            return String(format: model.t("Ошибка: %@"), message)
         }
     }
 

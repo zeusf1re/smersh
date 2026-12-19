@@ -143,6 +143,21 @@ enum L10n {
             "Files: ~/.config/smersh/vocab.txt and ~/.config/smersh/replacements",
         "Не удалось сохранить словарь: %@": "Could not save the vocabulary: %@",
 
+        "Wi-Fi link": "Wi-Fi link",
+        "Приём аудио с iPhone по Wi-Fi. Облако не используется.":
+            "Receive audio from your iPhone over Wi-Fi. No cloud is involved.",
+        "Выключено": "Off",
+        "Запуск…": "Starting…",
+        "Работает": "Running",
+        "Работает (идёт распознавание)": "Running (transcribing)",
+        "Ошибка: %@": "Error: %@",
+        "Не найден Wi-Fi-адрес. Подключите Mac к Wi-Fi и откройте настройки заново.":
+            "No Wi-Fi address found. Connect the Mac to Wi-Fi and reopen Settings.",
+        "Токен доступа": "Access token",
+        "Новый токен": "New token",
+        "На iPhone откройте Smersh в той же Wi-Fi сети и введите этот токен. Для Shortcuts отправьте аудио POST-запросом на /v1/transcribe с заголовком Authorization: Bearer <token>.":
+            "Open Smersh on your iPhone on the same Wi-Fi network and enter this token. For Shortcuts, POST audio to /v1/transcribe with header Authorization: Bearer <token>.",
+
         "Обновления": "Updates",
         "Проверять обновления автоматически": "Check for updates automatically",
         "Проверить обновления": "Check for updates",

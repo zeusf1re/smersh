@@ -32,6 +32,12 @@
 	<true/>
 	<key>NSHumanReadableCopyright</key>
 	<string>Smersh — локальная голосовая диктовка</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_smersh._tcp</string>
+	</array>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Smersh receives audio from your iPhone on the same Wi-Fi network.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Smersh records audio locally on this Mac to recognize speech. Audio is never sent anywhere.</string>
 </dict>

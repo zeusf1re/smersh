@@ -35,6 +35,9 @@ struct SmershConfig: Equatable {
     var pttHotkey = HotkeyBinding.defaultPushToTalk
     var history = 1
     var historyDays = 90
+    var netEnabled = 0
+    var netPort = 8787
+    var netToken = ""
 }
 
 @MainActor
@@ -74,6 +77,9 @@ final class AppModel: ObservableObject {
     }
     var whisperURL: URL {
         Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/whisper-cli")
+    }
+    var cliURL: URL {
+        Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/smersh-cli")
     }
 
     var runningFromDiskImage: Bool {
@@ -126,7 +132,7 @@ final class AppModel: ObservableObject {
     var axStatusText: String { axTrusted ? t("Разрешён") : t("Не выдан") }
 
     var version: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.2.1"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.3.0"
     }
 
     // MARK: - Hotkeys
@@ -200,8 +206,13 @@ final class AppModel: ObservableObject {
 
     func start() {
         readConfig()
+        if config.netEnabled != 0 && config.netToken.isEmpty {
+            config.netToken = Self.generateToken()
+            saveConfig()
+        }
         refreshPermissions()
         startDaemon()
+        updateLocalServer()
         startTimer()
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
             self?.checkForUpdates(manual: false)
@@ -212,6 +223,7 @@ final class AppModel: ObservableObject {
         timer?.invalidate()
         timer = nil
         pttHeld = false
+        LocalServer.shared.stop()
         stopDaemon()
     }
 
@@ -251,6 +263,12 @@ final class AppModel: ObservableObject {
                 if mask != 0 { cfg.pttHotkey.modifiers = mask }
             case "history": cfg.history = Int(value) ?? cfg.history
             case "history_days": cfg.historyDays = Int(value) ?? cfg.historyDays
+            case "net_enabled": cfg.netEnabled = Int(value) ?? cfg.netEnabled
+            case "net_port":
+                if let port = Int(value), port >= 1024, port <= 65535 {
+                    cfg.netPort = port
+                }
+            case "net_token": cfg.netToken = value
             default: break
             }
         }
@@ -287,11 +305,15 @@ final class AppModel: ObservableObject {
             ptt_mods=\(config.pttHotkey.modifiersString)
             history=\(config.history)
             history_days=\(config.historyDays)
+            net_enabled=\(config.netEnabled)
+            net_port=\(config.netPort)
+            net_token=\(config.netToken)
             """
             try text.write(to: configURL, atomically: true, encoding: .utf8)
             if let pid = daemonPid, Darwin.kill(pid, 0) == 0 {
                 Darwin.kill(pid, SIGHUP)
             }
+            updateLocalServer()
         } catch {
             lastError = String(format: t("Не удалось сохранить конфиг: %@"), error.localizedDescription)
         }
@@ -562,6 +584,40 @@ final class AppModel: ObservableObject {
     func setInsertionMode(_ automatic: Bool) {
         config.paste = automatic ? 1 : 0
         applyConfig()
+    }
+
+    static func generateToken() -> String {
+        UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+    }
+
+    func setLocalLinkEnabled(_ enabled: Bool) {
+        config.netEnabled = enabled ? 1 : 0
+        if enabled && config.netToken.isEmpty {
+            config.netToken = Self.generateToken()
+        }
+        applyConfig()
+    }
+
+    func regenerateNetToken() {
+        config.netToken = Self.generateToken()
+        applyConfig()
+    }
+
+    private func updateLocalServer() {
+        let port: UInt16
+        if config.netPort >= 1024 && config.netPort <= 65535 {
+            port = UInt16(config.netPort)
+        } else {
+            port = 8787
+        }
+        let name = Host.current().localizedName ?? ProcessInfo.processInfo.hostName
+        LocalServer.shared.configure(enabled: config.netEnabled != 0,
+                                     port: port,
+                                     token: config.netToken,
+                                     version: version,
+                                     name: name,
+                                     defaultLang: config.lang,
+                                     cliURL: cliURL)
     }
 
     func requestMicrophoneIfNeeded() {

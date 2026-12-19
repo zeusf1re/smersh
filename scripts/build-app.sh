@@ -54,7 +54,7 @@ $SWIFTC -O -parse-as-library -target arm64-apple-macosx27.0 -sdk "$SDK" \
     -o "$BUILD/Smersh" \
     "$ROOT"/src/gui/*.swift \
     -framework SwiftUI -framework AppKit -framework Carbon \
-    -framework AVFoundation -framework ApplicationServices
+    -framework AVFoundation -framework ApplicationServices -framework Network
 
 echo "build: assembling $APP"
 rm -rf "$APP"

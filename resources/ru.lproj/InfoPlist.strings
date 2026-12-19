@@ -1,2 +1,3 @@
 "CFBundleDisplayName" = "Smersh";
 "NSMicrophoneUsageDescription" = "Smersh записывает голос, чтобы распознать его локально на этом Mac. Аудио никуда не отправляется.";
+"NSLocalNetworkUsageDescription" = "Smersh принимает аудио с вашего iPhone в той же Wi-Fi сети.";
