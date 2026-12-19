@@ -3,8 +3,8 @@
 #+OPTIONS: toc:nil
 
 Smersh is a local voice dictation app for macOS. Press =⌥⌘R=, speak, press
-=⌥⌘R= again. It can also transcribe existing audio and video files, and it
-ships a small CLI for scripts and agents. Recognition runs on-device with
+=⌥⌘R= again. Hold =⌥⌘E= for push-to-talk, transcribe audio and video files,
+or use the selection palette on =⌥⌘A=. Recognition runs on-device with
 [[https://github.com/ggerganov/whisper.cpp][whisper.cpp]] — no cloud, accounts,
 or subscriptions.
 
@@ -14,17 +14,25 @@ or subscriptions.
 * Features
 - Menu bar app with a compact settings window; the Dock icon is shown only
   while the window is open.
-- Global =⌥⌘R= hotkey.
+- Configurable global hotkeys: =⌥⌘R= toggle dictation, =⌥⌘E= push-to-talk
+  (hold to talk), =⌥⌘A= selection palette.
 - 16 kHz mono 16-bit capture; configurable duration limit.
-- Bundled whisper.cpp and the =ggml-large-v3-turbo-q5_0= model (~547 MB).
-- Automatic paste through Cmd+V or clipboard-only mode, switchable from the menu bar or settings window.
-- Russian and English interface, following the system language or a manual
-  choice.
-- Selection actions on =⌥⌘A=: read aloud, clean whitespace, change case, wrap
-  in Markdown, or copy as plain text.
+- Bundled whisper.cpp, the =ggml-large-v3-turbo-q5_0= model (~547 MB), and
+  the ggml CPU/Metal/BLAS backend plugins.
+- Automatic paste through Cmd+V or clipboard-only mode, switchable from the
+  menu bar or settings window.
+- Selection actions in a non-activating palette: read aloud, clean whitespace,
+  change case, wrap in Markdown, copy as plain text, with a clipboard fallback
+  for apps that do not expose their selection.
+- Vocabulary prompt for whisper and post-recognition replacements.
+- Local dictation history with search, copy, clear, and configurable retention
+  (90 days by default, history can be disabled).
 - File transcription from a separate window: drag and drop =wav=, =mp3=,
   =flac=, =ogg=, =m4a=, =mp4=, or =mov= files and get =.txt= and =.srt=.
-- =smersh-cli= for file transcription, status, and insertion mode.
+- =smersh-cli= for file transcription (TXT, SRT, VTT, JSON, stdout, JSON
+  summaries), history, last transcript, status, and insertion mode.
+- Russian and English interface, following the system language or a manual
+  choice.
 - Automatic update check with a manual button in settings; no auto-download.
 - On-device only; no telemetry.
 
@@ -36,7 +44,7 @@ or subscriptions.
 
 * Installation
 ** Prebuilt app
-1. Download =Smersh-1.2.1.dmg= from [[../../releases/latest][Releases]].
+1. Download =Smersh-1.3.0.dmg= from [[../../releases/latest][Releases]].
 2. Open the image and drag =Smersh.app= to =Applications=.
 3. Eject the image.
 4. If Gatekeeper rejects the ad-hoc signed build, right-click the app and
@@ -44,9 +52,11 @@ or subscriptions.
    #+begin_src sh
    xattr -dr com.apple.quarantine /Applications/Smersh.app
    #+end_src
-5. Grant Microphone access. Accessibility is only required for automatic
-   paste; on macOS 27 it is under *Privacy & Security → Device Control and
-   Data Access*.
+5. Grant Microphone access. Accessibility is required for automatic paste and
+   selection actions; on macOS 27 it is under *Privacy & Security → Device
+   Control and Data Access*. After updating the app, open Smersh Settings and
+   press *Request* next to Accessibility to clear the stale entry and add the
+   fresh build.
 
 A plain-text version of these notes is available in
 [[file:INSTALL.txt][INSTALL.txt]].
@@ -70,18 +80,36 @@ SMERSH_INSTALL_DIR=~/Applications make install
 
 * Usage
 - =⌥⌘R= starts and stops recording. The menu bar provides the same command.
+- Hold =⌥⌘E= to record while held; release to stop and transcribe. A very
+  short tap (under 0.2 s) is ignored.
+- Change any of the three shortcuts in *Settings → Hotkeys*: click a field,
+  press a new combination (at least one of ⌘, ⌥, ⌃), or press Esc to cancel.
+  Duplicate or occupied combinations are rejected with an error; *Reset*
+  restores the default.
 - Automatic paste inserts the transcript into the frontmost app and restores
   the previous clipboard. Clipboard-only mode leaves the text on the clipboard
   for a manual =⌘V=.
 - Recordings shorter than 0.4 seconds are ignored. Recording stops
   automatically at the configured limit.
-- The hotkey is ignored while a transcription is in progress.
+- Hotkeys are ignored while a transcription is in progress.
 
 ** Selection actions
-Select text in any app and press =⌥⌘A=. The palette can read the selection
-aloud with the system voice, collapse whitespace, switch case, wrap the text
-in a Markdown code block, or copy it as plain text. These actions need
-Accessibility access; without it Smersh offers to open the settings.
+Select text in any app and press =⌥⌘A=. A compact non-activating palette
+appears at the pointer without taking focus from the app. Choose with the
+mouse or number keys =1–6=:
+
+1. Read aloud (system =say=)
+2. Clean whitespace
+3. UPPERCASE
+4. lowercase
+5. Wrap in Markdown code block
+6. Copy as plain text
+
+=Esc= or a click outside closes the palette. The palette first reads the
+accessibility selection, then tries the app's Edit → Copy menu item, then a
+synthetic =⌘C=. If the selection still cannot be read, Smersh offers *Use
+clipboard* to apply the action to text already on the clipboard. These actions
+need Accessibility access.
 
 ** File transcription
 Open *Smersh → File transcription* from the settings window, drop one or more
@@ -90,36 +118,77 @@ converted to 16 kHz mono audio with the system =afconvert= tool, so ffmpeg is
 not required. Results are written next to the source file unless another
 folder is chosen. Files are processed one at a time and can be cancelled.
 
+** Dictation history
+Each non-empty dictation is appended to
+=~/.local/share/smersh/history.jsonl= with its timestamp, language, duration,
+and text. Open *Settings → History → Open history…* to search, copy, refresh,
+or clear entries. Retention defaults to 90 days; choose 7/30/90/180/365 days
+or keep forever, or disable *Keep dictation history* entirely. History is
+local only. File transcriptions from =smersh-cli= are not added to history.
+
+** Vocabulary and replacements
+- =~/.config/smersh/vocab.txt= is passed to whisper as its initial prompt.
+  List names, projects, and terms (short list; lines starting with =#= are
+  comments). Edit it in *Settings → Vocabulary & replacements*.
+- =~/.config/smersh/replacements= contains literal, case-sensitive replacements
+  applied top to bottom after recognition, one per line as ~from=to~. Lines
+  starting with =#= are ignored. In SRT/VTT only cue text is rewritten, and in
+  whisper JSON only =text= values are updated.
+- =smersh-cli transcribe --prompt TEXT= overrides =vocab.txt=; an empty string
+  disables the prompt. Replacements are still applied.
+
 ** Command line
 =smersh-cli= lives inside the app bundle and does not need the GUI:
 
 #+begin_src sh
 CLI=/Applications/Smersh.app/Contents/Helpers/smersh-cli
-$CLI transcribe talk.mp4 --lang ru --format both --out ~/Documents/notes
-$CLI status
-$CLI mode clipboard
+$CLI transcribe talk.mp4 --lang ru --format all --out ~/Documents/notes
+$CLI transcribe audio.wav --lang en --format json --stdout
+$CLI transcribe notes.wav --json
+$CLI status --json
+$CLI mode clipboard --json
+$CLI last
+$CLI history -n 10 --query meeting --json
 #+end_src
 
 =transcribe= accepts several files at once and prints the paths it wrote.
-=status= reports the engine state, and =mode= reads or changes automatic paste.
-Exit codes are 0 for success, 1 for a failed transcription, and 2 for usage
-errors. Add the helper to =PATH= with a symlink if you use it often:
+=--format= accepts =txt=, =srt=, =vtt=, =json=, =both= (txt+srt, default),
+=all=, or a comma-separated list. =--stdout= prints one file in one format to
+stdout without writing output files. =--json= prints a structured summary with
+output paths or an error and code. =--out= sets the output directory.
+
+=status= reports the engine state; =mode= reads or changes automatic paste
+(=auto= or =clipboard=), and =--json= is supported for both. =last= prints the
+latest dictation text; =history= lists entries newest first with =-n N=,
+=--query TEXT= (case-insensitive, including Cyrillic), and =--json=.
+
+Exit codes: 0 success, 1 failed transcription or empty history for =last=,
+2 usage error. Add the helper to =PATH= with a symlink if you use it often:
 
 #+begin_src sh
 ln -s /Applications/Smersh.app/Contents/Helpers/smersh-cli /usr/local/bin/smersh-cli
 #+end_src
 
 * Configuration
-The configuration file is =~/.config/smersh/config=:
+The configuration file is =~/.config/smersh/config=. Settings write new keys
+automatically; defaults are shown below:
 
 #+begin_src ini
 lang=ru
 max_seconds=120
-paste=0
+paste=1
 sounds=1
 threads=4
 ui_lang=system
 update_check=1
+hotkey_key=15
+hotkey_mods=cmd+opt
+selection_key=0
+selection_mods=cmd+opt
+ptt_key=14
+ptt_mods=cmd+opt
+history=1
+history_days=90
 #+end_src
 
 - =paste=0= keeps transcripts on the clipboard; =paste=1= enables automatic
@@ -128,6 +197,16 @@ update_check=1
 - =max_seconds= is clamped to 1–600.
 - =ui_lang= accepts =system=, =ru=, or =en=.
 - =update_check=1= checks GitHub Releases once a day; set it to =0= to disable.
+- =hotkey_*=, =selection_*=, =ptt_*= store Carbon key codes and modifiers
+  (=cmd=, =opt=, =ctrl=, =shift= joined with =+=). Edit them through
+  *Settings → Hotkeys*.
+- =history=1= enables local history; set to =0= to stop saving new entries.
+  =history_days= is the retention in days; =0= keeps entries forever.
+
+Other files:
+- =~/.config/smersh/vocab.txt= — whisper prompt.
+- =~/.config/smersh/replacements= — post-recognition replacements.
+- =~/.local/share/smersh/history.jsonl= — dictation history.
 
 The engine also honours =SMERSH_LANG=, =SMERSH_MODEL=, =SMERSH_WHISPER=, and
 =SMERSH_CONFIG=.
@@ -146,8 +225,14 @@ automatically; =NO_LAUNCH_AGENT=1 make install= skips it.
 * Troubleshooting
 - *No menu bar icon:* check that =Smersh= is running; launch
   =/Applications/Smersh.app=.
-- *Hotkey does nothing:* verify that Smersh is running and that another app
-  has not claimed =⌥⌘R=. The settings window and log report hotkey conflicts.
+- *Hotkey does nothing:* verify that Smersh is running; check *Settings →
+  Hotkeys* for conflicts or reassigned shortcuts. The settings window and log
+  report hotkey errors.
+- *Push-to-talk does nothing:* hold =⌥⌘E= for longer than a quick tap; a tap
+  under ~0.2 s is ignored as too short.
+- *Selection palette cannot read text:* some apps do not expose their
+  selection. Copy it manually with =⌘C=, open the palette, choose an action,
+  and press *Use clipboard* if offered.
 - *No microphone:* grant Microphone access under *Privacy & Security*.
 - *Text stays on the clipboard:* the app is in clipboard-only mode, or
   Accessibility has not been granted.
@@ -155,6 +240,8 @@ automatically; =NO_LAUNCH_AGENT=1 make install= skips it.
   macOS may ask for Microphone or Accessibility again. Press *Request* next to
   Accessibility in Settings; Smersh removes the stale entry and prompts for a
   fresh one.
+- *History privacy:* disable *Keep dictation history* to stop new entries, or
+  clear existing ones from the History window.
 
 * Uninstall
 #+begin_src sh
@@ -163,7 +250,8 @@ PURGE=1 make uninstall
 #+end_src
 
 The second form also removes the configuration and logs. For a manual install,
-remove =/Applications/Smersh.app= and the login item.
+remove =/Applications/Smersh.app= and the login item. Local files in
+=~/.config/smersh= and =~/.local/share/smersh= can be removed manually.
 
 * Development
 #+begin_src sh
@@ -174,7 +262,7 @@ make release  # DMG and ZIP release assets
 #+end_src
 
 =make check= validates the bundle, icon, signature, dependencies, model,
-bundled whisper, ggml backends, and CLI.
+bundled whisper and ggml backends, CLI, and localization table.
 
 * Notes
 Smersh requires macOS 27 and Apple Silicon. The app is ad-hoc signed and not

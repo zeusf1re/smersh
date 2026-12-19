@@ -22,7 +22,7 @@
 
 #include "vocab.h"
 
-#define SMERSH_CLI_VERSION "1.0"
+#define SMERSH_CLI_VERSION "1.1"
 
 static char g_exe_dir[PATH_MAX];
 static volatile sig_atomic_t g_stopped = 0;
