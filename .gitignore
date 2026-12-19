@@ -13,3 +13,7 @@ vendor/
 
 # Локальный чек-лист тестов
 TESTS.org
+
+# Xcode user data
+*.xcuserstate
+xcuserdata/

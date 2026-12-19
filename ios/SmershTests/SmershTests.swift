@@ -1,0 +1,226 @@
+import XCTest
+@testable import Smersh
+
+final class SmershTests: XCTestCase {
+    override func tearDown() {
+        MockURLProtocol.requestHandler = nil
+        super.tearDown()
+    }
+
+    // MARK: - HistoryStore
+
+    func testHistoryStoreRoundTripAndLimit() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("smersh-history-tests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = HistoryStore(directory: directory)
+
+        var items: [HistoryItem] = []
+        for index in 0..<105 {
+            items.append(HistoryItem(date: Date(timeIntervalSince1970: TimeInterval(index)),
+                                     text: "Entry \(index)",
+                                     language: "ru",
+                                     macName: "Mac"))
+        }
+        store.save(items)
+        let loaded = store.load()
+        XCTAssertEqual(loaded.count, 100)
+        XCTAssertEqual(loaded.first?.text, "Entry 104")
+        XCTAssertEqual(loaded.last?.text, "Entry 5")
+        XCTAssertEqual(loaded.first?.language, "ru")
+    }
+
+    func testHistoryStoreLoadsEmptyForMissingFile() {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("smersh-history-empty-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = HistoryStore(directory: directory)
+        XCTAssertTrue(store.load().isEmpty)
+    }
+
+    // MARK: - Localization
+
+    func testLocalizerBasics() {
+        XCTAssertEqual(Localizer.resolved("ru"), "ru")
+        XCTAssertEqual(Localizer.resolved("en"), "en")
+        XCTAssertEqual(Localizer.t("Готово", "ru"), "Готово")
+        XCTAssertEqual(Localizer.t("Готово", "en"), "Done")
+        XCTAssertEqual(Localizer.t("Неизвестная строка", "en"), "Неизвестная строка")
+    }
+
+    func testEnglishTableHasNoEmptyValues() {
+        for (key, value) in Localizer.english {
+            XCTAssertFalse(key.isEmpty)
+            XCTAssertFalse(value.isEmpty, "Empty translation for \(key)")
+        }
+    }
+
+    // MARK: - URL normalization
+
+    func testNormalizeBaseURL() {
+        XCTAssertEqual(MacLinkClient.normalizeBaseURL("192.168.1.10:8787")?.absoluteString,
+                       "http://192.168.1.10:8787")
+        XCTAssertEqual(MacLinkClient.normalizeBaseURL("http://192.168.1.10:8787/")?.absoluteString,
+                       "http://192.168.1.10:8787")
+        XCTAssertEqual(MacLinkClient.normalizeBaseURL(" https://mac.local:8787/path/?x=1#frag ")?.absoluteString,
+                       "https://mac.local:8787/path")
+        XCTAssertNil(MacLinkClient.normalizeBaseURL(""))
+        XCTAssertNil(MacLinkClient.normalizeBaseURL("ftp://192.168.1.10"))
+        XCTAssertNil(MacLinkClient.normalizeBaseURL("http://"))
+    }
+
+    // MARK: - MacLinkClient
+
+    func testStatusRequestAndDecoding() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [MockURLProtocol.self]
+        let session = URLSession(configuration: configuration)
+        let baseURL = URL(string: "http://192.168.1.10:8787")!
+        var captured: URLRequest?
+        MockURLProtocol.requestHandler = { request in
+            captured = request
+            let data = #"{"ok":true,"name":"Test Mac","version":"1.3.0","busy":false}"#.data(using: .utf8)!
+            return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1",
+                                    headerFields: ["Content-Type": "application/json"])!, data)
+        }
+        let client = MacLinkClient(baseURL: baseURL, token: "secret-token", session: session)
+        let status = try await client.status()
+        XCTAssertEqual(status, MacServerStatus(name: "Test Mac", version: "1.3.0", busy: false))
+        XCTAssertEqual(captured?.url?.path, "/v1/status")
+        XCTAssertEqual(captured?.httpMethod, "GET")
+        XCTAssertEqual(captured?.value(forHTTPHeaderField: "Authorization"), "Bearer secret-token")
+    }
+
+    func testStatusUnauthorizedMapping() async {
+        let client = makeClient()
+        MockURLProtocol.requestHandler = { request in
+            let data = #"{"ok":false,"error":"unauthorized"}"#.data(using: .utf8)!
+            return (HTTPURLResponse(url: request.url!, statusCode: 401, httpVersion: "HTTP/1.1",
+                                    headerFields: nil)!, data)
+        }
+        do {
+            _ = try await client.status()
+            XCTFail("Expected unauthorized error")
+        } catch let error as MacLinkError {
+            XCTAssertEqual(error, .unauthorized)
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+    }
+
+    func testTranscribeUploadsFileAndReturnsTrimmedText() async throws {
+        let client = makeClient()
+        let fileURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("smersh-test-\(UUID().uuidString).m4a")
+        try Data("fake-audio".utf8).write(to: fileURL)
+        defer { try? FileManager.default.removeItem(at: fileURL) }
+
+        var captured: URLRequest?
+        MockURLProtocol.requestHandler = { request in
+            captured = request
+            let data = "Hello world\n".data(using: .utf8)!
+            return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1",
+                                    headerFields: ["Content-Type": "text/plain; charset=utf-8"])!, data)
+        }
+        let text = try await client.transcribe(fileURL: fileURL, language: "en",
+                                                filename: "recording.m4a")
+        XCTAssertEqual(text, "Hello world")
+        let components = URLComponents(url: captured!.url!, resolvingAgainstBaseURL: false)
+        XCTAssertEqual(components?.path, "/v1/transcribe")
+        XCTAssertEqual(components?.queryItems?.first(where: { $0.name == "lang" })?.value, "en")
+        XCTAssertEqual(components?.queryItems?.first(where: { $0.name == "format" })?.value, "txt")
+        XCTAssertEqual(captured?.httpMethod, "POST")
+        XCTAssertEqual(captured?.value(forHTTPHeaderField: "Authorization"), "Bearer secret-token")
+        XCTAssertEqual(captured?.value(forHTTPHeaderField: "X-Filename"), "recording.m4a")
+        XCTAssertEqual(captured?.value(forHTTPHeaderField: "Content-Type"), "audio/mp4")
+    }
+
+    func testTranscribeServerFailure() async throws {
+        let client = makeClient()
+        let fileURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("smersh-test-\(UUID().uuidString).m4a")
+        try Data("fake-audio".utf8).write(to: fileURL)
+        defer { try? FileManager.default.removeItem(at: fileURL) }
+        MockURLProtocol.requestHandler = { request in
+            let data = #"{"ok":false,"error":"transcription failed"}"#.data(using: .utf8)!
+            return (HTTPURLResponse(url: request.url!, statusCode: 422, httpVersion: "HTTP/1.1",
+                                    headerFields: nil)!, data)
+        }
+        do {
+            _ = try await client.transcribe(fileURL: fileURL, language: "ru",
+                                            filename: "recording.m4a")
+            XCTFail("Expected failure")
+        } catch let error as MacLinkError {
+            XCTAssertEqual(error, .transcriptionFailed("transcription failed"))
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+    }
+
+    func testTranscribeEmptyResponse() async throws {
+        let client = makeClient()
+        let fileURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("smersh-test-\(UUID().uuidString).m4a")
+        try Data("fake-audio".utf8).write(to: fileURL)
+        defer { try? FileManager.default.removeItem(at: fileURL) }
+        MockURLProtocol.requestHandler = { request in
+            (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1",
+                             headerFields: nil)!, Data("  \n".utf8))
+        }
+        do {
+            _ = try await client.transcribe(fileURL: fileURL, language: "ru",
+                                            filename: "recording.m4a")
+            XCTFail("Expected empty response")
+        } catch let error as MacLinkError {
+            XCTAssertEqual(error, .emptyResponse)
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+    }
+
+    func testErrorMessageLocalization() {
+        XCTAssertEqual(MacLinkClient.message(for: MacLinkError.invalidURL, setting: "ru"),
+                       "Некорректный адрес Mac.")
+        XCTAssertEqual(MacLinkClient.message(for: MacLinkError.unauthorized, setting: "en"),
+                       "Invalid token. Check the token in Smersh Settings on your Mac.")
+        XCTAssertTrue(MacLinkClient.message(for: MacLinkError.server(500, "boom"), setting: "en")
+            .contains("500"))
+    }
+
+    private func makeClient() -> MacLinkClient {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [MockURLProtocol.self]
+        let session = URLSession(configuration: configuration)
+        return MacLinkClient(baseURL: URL(string: "http://192.168.1.10:8787")!,
+                             token: "secret-token", session: session)
+    }
+}
+
+final class MockURLProtocol: URLProtocol {
+    static var requestHandler: ((URLRequest) throws -> (HTTPURLResponse, Data))?
+
+    override class func canInit(with request: URLRequest) -> Bool {
+        true
+    }
+
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest {
+        request
+    }
+
+    override func startLoading() {
+        guard let handler = MockURLProtocol.requestHandler else {
+            client?.urlProtocol(self, didFailWithError: URLError(.unknown))
+            return
+        }
+        do {
+            let (response, data) = try handler(request)
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: data)
+            client?.urlProtocolDidFinishLoading(self)
+        } catch {
+            client?.urlProtocol(self, didFailWithError: error)
+        }
+    }
+
+    override func stopLoading() {}
+}

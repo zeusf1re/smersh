@@ -72,6 +72,24 @@ Usage
 - Updates are checked once a day; there is also a Check for updates button.
   Nothing is downloaded automatically.
 
+iPhone app (optional)
+--------------------
+The separate SwiftUI app in ios/ works with the Mac Wi-Fi link:
+
+1. On the Mac open Smersh Settings -> Wi-Fi link, enable it, allow Local
+   Network access, and copy the URL and access token.
+2. Open ios/Smersh.xcodeproj in Xcode, choose your Personal Team under
+   Signing & Capabilities, and run it on your iPhone (or a simulator).
+   With a free Apple ID the app must be rerun from Xcode every 7 days.
+3. In the iPhone app choose the discovered Mac or enter the URL, paste the
+   token, and press Verify and save.
+4. Tap the record button, speak, and tap again. The Mac transcribes the audio
+   and the app copies the text to the clipboard automatically; paste it into
+   any app. History, recognition language, and RU/EN interface are included.
+
+The Mac and iPhone must be on the same Wi-Fi network and the Mac must be awake.
+No cloud service is used. See ios/README.md for details and test commands.
+
 Command line
 ------------
 The app bundle includes smersh-cli for scripts and agents:

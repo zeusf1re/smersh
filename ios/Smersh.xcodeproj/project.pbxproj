@@ -1,0 +1,576 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		08BFDA22837F7CDAB34A04CD /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC94BB8B5AF35129F0BC72AA /* AppModel.swift */; };
+		24610D0A722C4EF476D15C1F /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 8E1879D8CF459E17EB81ACD5 /* Assets.xcassets */; };
+		3EA0F6A5BCBA000DFCC7222D /* SmershTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3788EC5AD7C92769CE99C2F /* SmershTests.swift */; };
+		4E3C820FABAD9D97FCEA12BD /* SmershApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = F40C8C2E1C893A371BAF51CE /* SmershApp.swift */; };
+		571F0054C21E0C8E82A2DFD9 /* SmershUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B59D84BBEDCA828F0FBEBC8 /* SmershUITests.swift */; };
+		7BB6CD2AB6C5BF624E2788AB /* Views.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2C95590F1B3D508C6F14492 /* Views.swift */; };
+		840F5357F6AD48293010DC9D /* MacLinkClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = F7E283D9B9DBD07D76257ECE /* MacLinkClient.swift */; };
+		96686F0E84283A3AEF4FD8C8 /* MacDiscovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = C6F23387988797674697177C /* MacDiscovery.swift */; };
+		BB7AA1E40F412CE7607E2E2B /* AudioRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 650A5714340726FB7AA94FFE /* AudioRecorder.swift */; };
+		BCDF14E678BC2963B0A4EE64 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = 92349854922C16F86A10D46F /* InfoPlist.strings */; };
+		D452CD1EB097AC3C7A0D8A70 /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66DBD4C0120271CD7A67419E /* Models.swift */; };
+		F2EC0C844315310E029715B3 /* Localization.swift in Sources */ = {isa = PBXBuildFile; fileRef = F104C5F24EB3267478DBD41F /* Localization.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		7B46556A6F389935E640D52B /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 825CF4DB0EF9FA8C533F3D33 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 1D2471B3B2520ACFB3C62D23;
+			remoteInfo = Smersh;
+		};
+		EEB8FF216449C6531622FD2C /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 825CF4DB0EF9FA8C533F3D33 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 1D2471B3B2520ACFB3C62D23;
+			remoteInfo = Smersh;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		0DCE1B1977047E7C50C33551 /* ru */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ru; path = ru.lproj/InfoPlist.strings; sourceTree = "<group>"; };
+		35A3EC3D98A7F6B3007F29CE /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/InfoPlist.strings; sourceTree = "<group>"; };
+		39DFAB82D329EFC514213A64 /* SmershUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = SmershUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		3BCF85D40DC9D0D48151E471 /* SmershTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = SmershTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		5B59D84BBEDCA828F0FBEBC8 /* SmershUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SmershUITests.swift; sourceTree = "<group>"; };
+		5EA11C5B387C116F8E1A2D95 /* Smersh.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Smersh.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		650A5714340726FB7AA94FFE /* AudioRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioRecorder.swift; sourceTree = "<group>"; };
+		66DBD4C0120271CD7A67419E /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
+		8E1879D8CF459E17EB81ACD5 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		B2C95590F1B3D508C6F14492 /* Views.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Views.swift; sourceTree = "<group>"; };
+		C6F23387988797674697177C /* MacDiscovery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacDiscovery.swift; sourceTree = "<group>"; };
+		D3788EC5AD7C92769CE99C2F /* SmershTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SmershTests.swift; sourceTree = "<group>"; };
+		DC94BB8B5AF35129F0BC72AA /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
+		F104C5F24EB3267478DBD41F /* Localization.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Localization.swift; sourceTree = "<group>"; };
+		F40C8C2E1C893A371BAF51CE /* SmershApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SmershApp.swift; sourceTree = "<group>"; };
+		F7E283D9B9DBD07D76257ECE /* MacLinkClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacLinkClient.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		383136F583C42899F4E6BC5F /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				92349854922C16F86A10D46F /* InfoPlist.strings */,
+			);
+			path = Resources;
+			sourceTree = "<group>";
+		};
+		472B80862DF8ADDBC38366A3 /* Smersh */ = {
+			isa = PBXGroup;
+			children = (
+				383136F583C42899F4E6BC5F /* Resources */,
+				DC94BB8B5AF35129F0BC72AA /* AppModel.swift */,
+				8E1879D8CF459E17EB81ACD5 /* Assets.xcassets */,
+				650A5714340726FB7AA94FFE /* AudioRecorder.swift */,
+				F104C5F24EB3267478DBD41F /* Localization.swift */,
+				C6F23387988797674697177C /* MacDiscovery.swift */,
+				F7E283D9B9DBD07D76257ECE /* MacLinkClient.swift */,
+				66DBD4C0120271CD7A67419E /* Models.swift */,
+				F40C8C2E1C893A371BAF51CE /* SmershApp.swift */,
+				B2C95590F1B3D508C6F14492 /* Views.swift */,
+			);
+			path = Smersh;
+			sourceTree = "<group>";
+		};
+		6B26FD666671BA7D58EDAD18 = {
+			isa = PBXGroup;
+			children = (
+				472B80862DF8ADDBC38366A3 /* Smersh */,
+				D696A4C915B5F24F1FE23C87 /* SmershTests */,
+				DAFF14C257829EA26405B232 /* SmershUITests */,
+				83333E9FB5E79A2C1CAE50A0 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		83333E9FB5E79A2C1CAE50A0 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				5EA11C5B387C116F8E1A2D95 /* Smersh.app */,
+				3BCF85D40DC9D0D48151E471 /* SmershTests.xctest */,
+				39DFAB82D329EFC514213A64 /* SmershUITests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		D696A4C915B5F24F1FE23C87 /* SmershTests */ = {
+			isa = PBXGroup;
+			children = (
+				D3788EC5AD7C92769CE99C2F /* SmershTests.swift */,
+			);
+			path = SmershTests;
+			sourceTree = "<group>";
+		};
+		DAFF14C257829EA26405B232 /* SmershUITests */ = {
+			isa = PBXGroup;
+			children = (
+				5B59D84BBEDCA828F0FBEBC8 /* SmershUITests.swift */,
+			);
+			path = SmershUITests;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		1D2471B3B2520ACFB3C62D23 /* Smersh */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 6643ADB711EB80978E0380A6 /* Build configuration list for PBXNativeTarget "Smersh" */;
+			buildPhases = (
+				02DF6CACCB68D1D617A2DDC7 /* Sources */,
+				92C745B754AE46878887E31E /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Smersh;
+			packageProductDependencies = (
+			);
+			productName = Smersh;
+			productReference = 5EA11C5B387C116F8E1A2D95 /* Smersh.app */;
+			productType = "com.apple.product-type.application";
+		};
+		4D5E164D726746D66E7C418B /* SmershTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = E24B6CF9FD933120F83AADB1 /* Build configuration list for PBXNativeTarget "SmershTests" */;
+			buildPhases = (
+				564955122DDE91AAE3AF3C88 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				0D5EB4ACADCC2A2D8200F7CD /* PBXTargetDependency */,
+			);
+			name = SmershTests;
+			packageProductDependencies = (
+			);
+			productName = SmershTests;
+			productReference = 3BCF85D40DC9D0D48151E471 /* SmershTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		D10B275E98FBFDE8ECF4CEDA /* SmershUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = DA8B98638349DBBCFB0C44B8 /* Build configuration list for PBXNativeTarget "SmershUITests" */;
+			buildPhases = (
+				2A01765436E0E7A48E3FC601 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				EF3DF824DA26E185789CDF83 /* PBXTargetDependency */,
+			);
+			name = SmershUITests;
+			packageProductDependencies = (
+			);
+			productName = SmershUITests;
+			productReference = 39DFAB82D329EFC514213A64 /* SmershUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		825CF4DB0EF9FA8C533F3D33 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					1D2471B3B2520ACFB3C62D23 = {
+						DevelopmentTeam = "";
+						ProvisioningStyle = Automatic;
+					};
+					4D5E164D726746D66E7C418B = {
+						DevelopmentTeam = "";
+						ProvisioningStyle = Automatic;
+					};
+					D10B275E98FBFDE8ECF4CEDA = {
+						DevelopmentTeam = "";
+						ProvisioningStyle = Automatic;
+						TestTargetID = 1D2471B3B2520ACFB3C62D23;
+					};
+				};
+			};
+			buildConfigurationList = 82BB8A05F4CA10D851DBDDF6 /* Build configuration list for PBXProject "Smersh" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+				ru,
+			);
+			mainGroup = 6B26FD666671BA7D58EDAD18;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 83333E9FB5E79A2C1CAE50A0 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				1D2471B3B2520ACFB3C62D23 /* Smersh */,
+				4D5E164D726746D66E7C418B /* SmershTests */,
+				D10B275E98FBFDE8ECF4CEDA /* SmershUITests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		92C745B754AE46878887E31E /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				24610D0A722C4EF476D15C1F /* Assets.xcassets in Resources */,
+				BCDF14E678BC2963B0A4EE64 /* InfoPlist.strings in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		02DF6CACCB68D1D617A2DDC7 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				08BFDA22837F7CDAB34A04CD /* AppModel.swift in Sources */,
+				BB7AA1E40F412CE7607E2E2B /* AudioRecorder.swift in Sources */,
+				F2EC0C844315310E029715B3 /* Localization.swift in Sources */,
+				96686F0E84283A3AEF4FD8C8 /* MacDiscovery.swift in Sources */,
+				840F5357F6AD48293010DC9D /* MacLinkClient.swift in Sources */,
+				D452CD1EB097AC3C7A0D8A70 /* Models.swift in Sources */,
+				4E3C820FABAD9D97FCEA12BD /* SmershApp.swift in Sources */,
+				7BB6CD2AB6C5BF624E2788AB /* Views.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		2A01765436E0E7A48E3FC601 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				571F0054C21E0C8E82A2DFD9 /* SmershUITests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		564955122DDE91AAE3AF3C88 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				3EA0F6A5BCBA000DFCC7222D /* SmershTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		0D5EB4ACADCC2A2D8200F7CD /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 1D2471B3B2520ACFB3C62D23 /* Smersh */;
+			targetProxy = EEB8FF216449C6531622FD2C /* PBXContainerItemProxy */;
+		};
+		EF3DF824DA26E185789CDF83 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 1D2471B3B2520ACFB3C62D23 /* Smersh */;
+			targetProxy = 7B46556A6F389935E640D52B /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin PBXVariantGroup section */
+		92349854922C16F86A10D46F /* InfoPlist.strings */ = {
+			isa = PBXVariantGroup;
+			children = (
+				35A3EC3D98A7F6B3007F29CE /* en */,
+				0DCE1B1977047E7C50C33551 /* ru */,
+			);
+			name = InfoPlist.strings;
+			sourceTree = "<group>";
+		};
+/* End PBXVariantGroup section */
+
+/* Begin XCBuildConfiguration section */
+		13FF7DC5CC06FD3B89058012 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.smersh.ios.uitests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = Smersh;
+			};
+			name = Release;
+		};
+		1E2A8C9612CC153CC74BCDC7 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				DEVELOPMENT_TEAM = "";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		2E93ABEAA8D83C409963A153 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				DEVELOPMENT_TEAM = "";
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		4AD68946DC36EB960FA39906 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.smersh.ios.tests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Smersh.app/Smersh";
+			};
+			name = Debug;
+		};
+		4FA3B429251EA19DBB4FED2A /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Smersh/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.smersh.ios;
+				PRODUCT_NAME = Smersh;
+				SDKROOT = iphoneos;
+				SUPPORTS_MACCATALYST = NO;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		680EA6855D1983D8098FE260 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.smersh.ios.tests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Smersh.app/Smersh";
+			};
+			name = Release;
+		};
+		AD565B6781A8D211A3A3F9DA /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.smersh.ios.uitests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = Smersh;
+			};
+			name = Debug;
+		};
+		B587DA092941D012BD693098 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Smersh/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.smersh.ios;
+				PRODUCT_NAME = Smersh;
+				SDKROOT = iphoneos;
+				SUPPORTS_MACCATALYST = NO;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		6643ADB711EB80978E0380A6 /* Build configuration list for PBXNativeTarget "Smersh" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				4FA3B429251EA19DBB4FED2A /* Debug */,
+				B587DA092941D012BD693098 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		82BB8A05F4CA10D851DBDDF6 /* Build configuration list for PBXProject "Smersh" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				2E93ABEAA8D83C409963A153 /* Debug */,
+				1E2A8C9612CC153CC74BCDC7 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		DA8B98638349DBBCFB0C44B8 /* Build configuration list for PBXNativeTarget "SmershUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				AD565B6781A8D211A3A3F9DA /* Debug */,
+				13FF7DC5CC06FD3B89058012 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		E24B6CF9FD933120F83AADB1 /* Build configuration list for PBXNativeTarget "SmershTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				4AD68946DC36EB960FA39906 /* Debug */,
+				680EA6855D1983D8098FE260 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 825CF4DB0EF9FA8C533F3D33 /* Project object */;
+}

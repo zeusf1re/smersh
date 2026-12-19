@@ -4,7 +4,7 @@ APP   := $(ROOT)/dist/Smersh.app
 MODEL := $(ROOT)/vendor/models/ggml-large-v3-turbo-q5_0.bin
 PLIST := $(HOME)/Library/LaunchAgents/com.smersh.app.plist
 
-.PHONY: all app vendor model icon release dmg run install uninstall launchagent clean check
+.PHONY: all app vendor model icon release dmg run install uninstall launchagent clean check ios-project ios-test ios-build
 
 all: app
 
@@ -44,3 +44,22 @@ clean:
 
 check: app
 	@$(ROOT)/scripts/check.sh
+
+XCODE_DEVELOPER_DIR ?= /Applications/Xcode.app/Contents/Developer
+IOS_DESTINATION ?= platform=iOS Simulator,name=iPhone 18 Pro,OS=27.3
+IOS_PROJECT := $(ROOT)/ios/Smersh.xcodeproj
+
+ios-project:
+	cd "$(ROOT)/ios" && xcodegen generate
+
+ios-build: ios-project
+	DEVELOPER_DIR="$(XCODE_DEVELOPER_DIR)" xcodebuild \
+		-project "$(IOS_PROJECT)" -scheme Smersh \
+		-destination "$(IOS_DESTINATION)" \
+		-derivedDataPath "$(ROOT)/build/ios" build
+
+ios-test: ios-project
+	DEVELOPER_DIR="$(XCODE_DEVELOPER_DIR)" xcodebuild test \
+		-project "$(IOS_PROJECT)" -scheme Smersh \
+		-destination "$(IOS_DESTINATION)" \
+		-derivedDataPath "$(ROOT)/build/ios"

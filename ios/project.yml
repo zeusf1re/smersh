@@ -1,0 +1,75 @@
+name: Smersh
+options:
+  bundleIdPrefix: com.smersh
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+  groupSortPosition: top
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    DEVELOPMENT_TEAM: ""
+    CODE_SIGN_STYLE: Automatic
+targets:
+  Smersh:
+    type: application
+    platform: iOS
+    sources:
+      - path: Smersh
+        excludes:
+          - Info.plist
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.smersh.ios
+        PRODUCT_NAME: Smersh
+        MARKETING_VERSION: "1.0.0"
+        CURRENT_PROJECT_VERSION: "1"
+        TARGETED_DEVICE_FAMILY: "1"
+        INFOPLIST_FILE: Smersh/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        SUPPORTS_MACCATALYST: NO
+        ENABLE_USER_SCRIPT_SANDBOXING: YES
+  SmershTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: SmershTests
+    dependencies:
+      - target: Smersh
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.smersh.ios.tests
+        GENERATE_INFOPLIST_FILE: YES
+  SmershUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: SmershUITests
+    dependencies:
+      - target: Smersh
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.smersh.ios.uitests
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  Smersh:
+    build:
+      targets:
+        Smersh: all
+        SmershTests: [test]
+        SmershUITests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - SmershTests
+        - SmershUITests
+    profile:
+      config: Release
+    analyze:
+      config: Debug
+    archive:
+      config: Release

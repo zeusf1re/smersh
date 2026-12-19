@@ -33,6 +33,9 @@ or subscriptions.
   summaries), history, last transcript, status, and insertion mode.
 - Optional local Wi-Fi link: the Mac receives audio from an iPhone on the same
   network over HTTP (with an access token and Bonjour discovery), with no cloud.
+- Separate iPhone app in =ios/= (SwiftUI, iOS 17+): pairs with the Mac over
+  Wi-Fi, records with one big button, copies the transcript to the clipboard
+  automatically, and keeps local history. RU/EN interface.
 - Russian and English interface, following the system language or a manual
   choice.
 - Automatic update check with a manual button in settings; no auto-download.
@@ -210,6 +213,52 @@ curl -X POST "http://192.168.1.10:8787/v1/transcribe?lang=ru&format=txt" \
 - Only one transcription runs at a time on the server queue; concurrent
   requests wait their turn and =busy= is true while work is pending.
 
+** iPhone app
+The separate SwiftUI app in =ios/= turns an iPhone into a Smersh dictation
+client for the Mac Wi-Fi link. iOS keyboard extensions do not have reliable
+microphone access, so the iPhone app follows the clipboard workflow: open
+Smersh, tap the big record button, speak, tap again; the Mac transcribes the
+recording and the app copies the text to the clipboard, ready to paste into any
+other app.
+
+1. On the Mac open *Settings → Wi-Fi link*, enable it, allow Local Network
+   access, and copy the displayed URL and access token.
+2. On the iPhone connect to the same Wi-Fi, open Smersh, pick the discovered
+   Mac (Bonjour =_smersh._tcp=) or enter the URL manually, paste the token, and
+   press *Verify and save*. The token is stored in the iOS Keychain.
+3. Choose the recognition language (RU, EN, or auto) from the globe menu.
+4. Record. When transcription finishes, the transcript appears, is copied to
+   the clipboard automatically, and is saved to local history (search, copy,
+   share, delete, clear, last 100 entries).
+5. *Settings* shows the paired Mac, a *Test connection* button, recognition and
+   interface languages, history controls, and *Unpair Mac*.
+
+The Mac must be awake and on the same Wi-Fi network; no cloud is involved.
+The app connects with raw HTTP to the Mac's token-protected port (default
+8787), so both devices must be on the same local network.
+
+Building the iPhone app:
+#+begin_src sh
+brew install xcodegen           # only needed to regenerate the project
+cd ios && xcodegen generate     # creates ios/Smersh.xcodeproj from project.yml
+open ios/Smersh.xcodeproj        # choose your Personal Team under Signing & Capabilities
+#+end_src
+
+The project supports iOS 17 and later. With a regular Apple ID (free Personal
+Team) the app can be installed on your own iPhone from Xcode; the provisioning
+profile expires after 7 days, so reconnect to the Mac and press Run again to
+refresh it. See [[file:ios/README.md][ios/README.md]] for device and simulator
+instructions.
+
+Automated iOS checks (unit tests + UI tests; live UI tests skip unless
+=SMERSH_TEST_URL= and =SMERSH_TEST_TOKEN= point to a running Mac Wi-Fi link):
+
+#+begin_src sh
+make ios-test
+# live UI tests against a running Mac Wi-Fi link
+SMERSH_TEST_URL=http://192.168.1.10:8787 SMERSH_TEST_TOKEN=... make ios-test
+#+end_src
+
 * Configuration
 The configuration file is =~/.config/smersh/config=. Settings write new keys
 automatically; defaults are shown below:
@@ -292,8 +341,10 @@ automatically; =NO_LAUNCH_AGENT=1 make install= skips it.
   clear existing ones from the History window.
 - *Wi-Fi link unreachable:* make sure the Mac and iPhone are on the same Wi-Fi
   network and macOS Local Network access is allowed for Smersh (System Settings
-  → Privacy & Security → Local Network). The settings window lists the current
-  URLs; check the token matches on both sides.
+  → Privacy & Security → Local Network). On iOS allow Local Network access for
+  Smersh too (Settings → Privacy & Security → Local Network), and make sure the
+  Mac is awake with Smersh running. The settings window lists the current URLs;
+  check the token matches on both sides.
 - *Wi-Fi link port in use:* change =net_port= in the config (1024–65535) and
   restart Smersh.
 

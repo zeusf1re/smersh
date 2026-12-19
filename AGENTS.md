@@ -44,8 +44,24 @@
   `XcodeOpenWorkspace`; после этого доступны сборка, тесты, диагностика,
   симулятор, скриншоты и UI-интроспекция. Если MCP недоступен, резерв:
   `xcodebuild` + `xcrun simctl` с `DEVELOPER_DIR`.
-- iOS-приложение (план/разработка): отдельный проект в `ios/`. Клавиатурные
-  расширения iOS не имеют надёжного доступа к микрофону, поэтому основной
-  сценарий — standalone-приложение: запись → распознавание → текст в буфер
-  обмена/шаринг; плюс Share Extension/Shortcuts. Wi-Fi связка с Mac позволяет
-  отправлять аудио на Mac, когда Phone и Mac в одной сети.
+- iOS-приложение: `ios/Smersh.xcodeproj` (XcodeGen `ios/project.yml`, iOS 17+,
+  bundle id `com.smersh.ios`). Отдельное SwiftUI-приложение — запись → отправка
+  на Mac по Wi-Fi link → текст автоматически в буфер обмена; история, RU/EN,
+  выбор языка распознавания, пейринг по Bonjour/токену (Keychain), проверка
+  связи, отвязка. Клавиатурные расширения iOS не имеют надёжного доступа к
+  микрофону, поэтому выбран clipboard-сценарий.
+- Сборка/тесты iOS:
+  - `cd ios && xcodegen generate` после изменения `project.yml` (сам
+    `.xcodeproj` тоже коммитится).
+  - `make ios-test` — unit-тесты + UI-тесты; live UI-тесты пропускаются без
+    `SMERSH_TEST_URL` и `SMERSH_TEST_TOKEN` (Mac Wi-Fi link должен быть включён).
+    Для запуска live-тестов экспортировать также `TEST_RUNNER_SMERSH_TEST_URL`
+    и `TEST_RUNNER_SMERSH_TEST_TOKEN` (xcodebuild передаёт их test runner).
+  - Симулятор: `DEVELOPER_DIR=... xcrun simctl boot 'iPhone 18 Pro'`, установка
+    собранного `build/ios/Build/Products/Debug-iphonesimulator/Smersh.app`.
+  - Устройство: открыть проект в Xcode, выбрать Personal Team в Signing &
+    Capabilities, подключить iPhone; бесплатный Apple ID требует переустановки
+    раз в 7 дней. Инструкции для пользователя — `ios/README.md` и README.org.
+- Mac Wi-Fi endpoint для iOS: `GET /v1/status` и `POST /v1/transcribe`; формат
+  `txt`, сырое тело, `Authorization: Bearer <token>`, `X-Filename`. Сервер
+  фильтрует типичные галлюцинации whisper на тишине (`no speech recognized`).
