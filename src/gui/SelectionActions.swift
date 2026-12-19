@@ -545,7 +545,14 @@ final class SelectionPalette: NSObject {
     }
 
     private func createPanel() {
-        let width: CGFloat = 300
+        // Fit the widest localized action title with comfortable padding
+        // instead of using a fixed wide panel.
+        let titleFont = NSFont.systemFont(ofSize: 13, weight: .regular)
+        let maxTitleWidth = actions
+            .map { (AppModel.shared.t($0.0) as NSString)
+                .size(withAttributes: [.font: titleFont]).width }
+            .max() ?? 120
+        let width = max(190, ceil(maxTitleWidth + 63))
         let rowHeight: CGFloat = 32
         let spacing: CGFloat = 2
         let padding: CGFloat = 8
