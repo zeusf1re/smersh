@@ -380,25 +380,90 @@ final class PalettePanel: NSPanel {
     }
 }
 
+final class PaletteLabel: NSTextField {
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        nil
+    }
+}
+
 final class PaletteButton: NSButton {
-    private var handler: (() -> Void)?
+    private let handler: (() -> Void)?
+    private let numberLabel = PaletteLabel(labelWithString: "")
+    private let titleLabel = PaletteLabel(labelWithString: "")
+    private var pressed = false
 
     init(title: String, index: Int, handler: @escaping () -> Void) {
         self.handler = handler
         super.init(frame: .zero)
-        self.title = "\(index)   \(title)"
-        self.bezelStyle = .inline
+        self.title = ""
         self.isBordered = false
-        self.alignment = .left
-        self.font = .systemFont(ofSize: 13)
-        self.contentTintColor = .labelColor
+        self.bezelStyle = .regularSquare
+        self.focusRingType = .none
+        self.refusesFirstResponder = true
         self.target = self
         self.action = #selector(fire)
         self.setButtonType(.momentaryChange)
+        self.wantsLayer = true
+        self.layer?.cornerRadius = 6
+        self.layer?.masksToBounds = true
+
+        numberLabel.stringValue = "\(index)"
+        numberLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+        numberLabel.textColor = .secondaryLabelColor
+        numberLabel.alignment = .center
+        numberLabel.usesSingleLineMode = true
+        numberLabel.wantsLayer = true
+        numberLabel.layer?.cornerRadius = 4
+        numberLabel.layer?.masksToBounds = true
+        numberLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        titleLabel.stringValue = title
+        titleLabel.font = .systemFont(ofSize: 13, weight: .regular)
+        titleLabel.textColor = .labelColor
+        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.usesSingleLineMode = true
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        addSubview(numberLabel)
+        addSubview(titleLabel)
+        NSLayoutConstraint.activate([
+            numberLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            numberLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+            numberLabel.widthAnchor.constraint(equalToConstant: 18),
+            numberLabel.heightAnchor.constraint(equalToConstant: 18),
+            titleLabel.leadingAnchor.constraint(equalTo: numberLabel.trailingAnchor, constant: 9),
+            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -10),
+            titleLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+        updateAppearance()
     }
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    override var acceptsFirstResponder: Bool { false }
+    override var canBecomeKeyView: Bool { false }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateAppearance()
+    }
+
+    override func highlight(_ flag: Bool) {
+        super.highlight(flag)
+        pressed = flag
+        updateAppearance()
+    }
+
+    private func updateAppearance() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            numberLabel.layer?.backgroundColor = NSColor.labelColor
+                .withAlphaComponent(0.08).cgColor
+            layer?.backgroundColor = pressed
+                ? NSColor.labelColor.withAlphaComponent(0.14).cgColor
+                : NSColor.clear.cgColor
+        }
     }
 
     @objc private func fire() {
@@ -442,13 +507,14 @@ final class SelectionPalette: NSObject {
         installMonitors()
         panel?.orderFrontRegardless()
         panel?.makeKey()
+        panel?.makeFirstResponder(nil)
     }
 
     private func createPanel() {
-        let width: CGFloat = 290
-        let rowHeight: CGFloat = 30
+        let width: CGFloat = 300
+        let rowHeight: CGFloat = 32
         let spacing: CGFloat = 2
-        let padding: CGFloat = 6
+        let padding: CGFloat = 8
         let height = padding * 2 + CGFloat(actions.count) * rowHeight +
                      CGFloat(actions.count - 1) * spacing
 
@@ -473,8 +539,10 @@ final class SelectionPalette: NSObject {
         effect.blendingMode = .behindWindow
         effect.state = .active
         effect.wantsLayer = true
-        effect.layer?.cornerRadius = 10
+        effect.layer?.cornerRadius = 11
         effect.layer?.masksToBounds = true
+        effect.layer?.borderWidth = 0.5
+        effect.layer?.borderColor = NSColor.labelColor.withAlphaComponent(0.12).cgColor
 
         let stack = NSStackView()
         stack.orientation = .vertical
@@ -503,6 +571,7 @@ final class SelectionPalette: NSObject {
         ])
 
         panel.contentView = effect
+        panel.initialFirstResponder = nil
         panel.onKey = { [weak self] key, chars in
             if key == 53 {
                 self?.close()
