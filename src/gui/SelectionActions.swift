@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import CoreText
 import Darwin
 
 enum SelectionAction: String {
@@ -386,14 +387,57 @@ final class PaletteLabel: NSTextField {
     }
 }
 
+final class PaletteNumberView: NSView {
+    private let number: Int
+
+    init(number: Int) {
+        self.number = number
+        super.init(frame: .zero)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        nil
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let badge = NSBezierPath(roundedRect: bounds, xRadius: 4, yRadius: 4)
+        NSColor.labelColor.withAlphaComponent(0.08).setFill()
+        badge.fill()
+
+        let font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .foregroundColor: NSColor.secondaryLabelColor,
+        ]
+        let text = NSAttributedString(string: "\(number)", attributes: attributes)
+        let line = CTLineCreateWithAttributedString(text)
+        // Center the actual glyph outline, not the font's full line box with
+        // its descender space, so the numeral sits optically in the middle.
+        let glyphBounds = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
+        guard let context = NSGraphicsContext.current?.cgContext else { return }
+        context.saveGState()
+        context.textPosition = CGPoint(
+            x: (bounds.width - glyphBounds.width) / 2 - glyphBounds.minX,
+            y: (bounds.height - glyphBounds.height) / 2 - glyphBounds.minY
+        )
+        CTLineDraw(line, context)
+        context.restoreGState()
+    }
+}
+
 final class PaletteButton: NSButton {
     private let handler: (() -> Void)?
-    private let numberLabel = PaletteLabel(labelWithString: "")
+    private let numberView: PaletteNumberView
     private let titleLabel = PaletteLabel(labelWithString: "")
     private var pressed = false
 
     init(title: String, index: Int, handler: @escaping () -> Void) {
         self.handler = handler
+        self.numberView = PaletteNumberView(number: index)
         super.init(frame: .zero)
         self.title = ""
         self.isBordered = false
@@ -407,15 +451,7 @@ final class PaletteButton: NSButton {
         self.layer?.cornerRadius = 6
         self.layer?.masksToBounds = true
 
-        numberLabel.stringValue = "\(index)"
-        numberLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
-        numberLabel.textColor = .secondaryLabelColor
-        numberLabel.alignment = .center
-        numberLabel.usesSingleLineMode = true
-        numberLabel.wantsLayer = true
-        numberLabel.layer?.cornerRadius = 4
-        numberLabel.layer?.masksToBounds = true
-        numberLabel.translatesAutoresizingMaskIntoConstraints = false
+        numberView.translatesAutoresizingMaskIntoConstraints = false
 
         titleLabel.stringValue = title
         titleLabel.font = .systemFont(ofSize: 13, weight: .regular)
@@ -424,14 +460,14 @@ final class PaletteButton: NSButton {
         titleLabel.usesSingleLineMode = true
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        addSubview(numberLabel)
+        addSubview(numberView)
         addSubview(titleLabel)
         NSLayoutConstraint.activate([
-            numberLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
-            numberLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
-            numberLabel.widthAnchor.constraint(equalToConstant: 18),
-            numberLabel.heightAnchor.constraint(equalToConstant: 18),
-            titleLabel.leadingAnchor.constraint(equalTo: numberLabel.trailingAnchor, constant: 9),
+            numberView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            numberView.centerYAnchor.constraint(equalTo: centerYAnchor),
+            numberView.widthAnchor.constraint(equalToConstant: 18),
+            numberView.heightAnchor.constraint(equalToConstant: 18),
+            titleLabel.leadingAnchor.constraint(equalTo: numberView.trailingAnchor, constant: 9),
             titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -10),
             titleLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
@@ -458,8 +494,6 @@ final class PaletteButton: NSButton {
 
     private func updateAppearance() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            numberLabel.layer?.backgroundColor = NSColor.labelColor
-                .withAlphaComponent(0.08).cgColor
             layer?.backgroundColor = pressed
                 ? NSColor.labelColor.withAlphaComponent(0.14).cgColor
                 : NSColor.clear.cgColor
