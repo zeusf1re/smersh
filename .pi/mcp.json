@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "xcode": {
+      "command": "/Applications/Xcode.app/Contents/Developer/usr/bin/mcpbridge",
+      "env": {
+        "DEVELOPER_DIR": "/Applications/Xcode.app/Contents/Developer"
+      },
+      "timeout": 120,
+      "description": "Xcode 27 MCP: сборка, тесты и симулятор iOS для проекта Smersh.",
+      "enabled": true
+    }
+  },
+  "$schema": "https://pi.dev/schemas/mcp.schema.json"
+}

@@ -1,0 +1,19 @@
+{
+  "mcp": {
+    "servers": {
+      "xcode": {
+        "type": "local",
+        "command": [
+          "/Applications/Xcode.app/Contents/Developer/usr/bin/mcpbridge"
+        ],
+        "environment": {
+          "DEVELOPER_DIR": "/Applications/Xcode.app/Contents/Developer"
+        },
+        "timeout": {
+          "startup": 120000
+        }
+      }
+    }
+  },
+  "$schema": "https://opencode.ai/config.json"
+}
