@@ -39,14 +39,18 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private var pendingRecordingURL: URL?
+    private(set) var pendingRecordingURL: URL?
     private var pendingLanguage = "ru"
     private var copyResetWork: DispatchWorkItem?
 
     private let defaults = UserDefaults.standard
+    private let transcriptionService: TranscriptionService
+    private var transcriptionTask: Task<Void, Never>?
 
-    init(historyStore: HistoryStore = HistoryStore()) {
+    init(historyStore: HistoryStore = HistoryStore(),
+         transcriptionService: TranscriptionService = TranscriptionService()) {
         self.historyStore = historyStore
+        self.transcriptionService = transcriptionService
         let defaults = UserDefaults.standard
         if ProcessInfo.processInfo.arguments.contains("-uiTestReset") {
             KeychainStore.deleteToken()
@@ -105,6 +109,7 @@ final class AppModel: ObservableObject {
     }
 
     func unpair() {
+        transcriptionTask?.cancel()
         recorder.cancel()
         if let pendingRecordingURL {
             try? FileManager.default.removeItem(at: pendingRecordingURL)
@@ -209,35 +214,84 @@ final class AppModel: ObservableObject {
         Task { await transcribePending() }
     }
 
-    private var isProcessing = false
+    func cancelTranscription() {
+        transcriptionTask?.cancel()
+    }
 
-    private func transcribePending() async {
-        guard !isProcessing, let url = pendingRecordingURL, let pairedMac else {
+    private(set) var isProcessing = false
+
+    /// Stages a finished recording for transcription. Production sets this in
+    /// `finishRecording`; exposed internally so routing can be unit-tested
+    /// without the microphone.
+    func stagePendingRecording(url: URL, language: String) {
+        pendingRecordingURL = url
+        pendingLanguage = language
+    }
+
+    func transcribePending() async {
+        guard !isProcessing, let url = pendingRecordingURL else {
             return
         }
         isProcessing = true
         phase = .processing
         lastError = nil
         let language = pendingLanguage
-        let client = MacLinkClient(baseURL: pairedMac.baseURL, token: pairedMac.token)
-        do {
-            let text = try await client.transcribe(fileURL: url,
-                                                    language: language,
-                                                    filename: "recording.m4a")
-            try? FileManager.default.removeItem(at: url)
-            pendingRecordingURL = nil
-            transcript = text
-            addHistory(text: text, language: language, macName: pairedMac.name)
-            phase = .done
-            copyTranscript(automatic: true)
-        } catch {
-            lastError = MacLinkClient.message(for: error, setting: uiLanguage)
-            phase = .error
+        let pairedMac = self.pairedMac
+        let macName = pairedMac?.name ?? "Mac"
+        let service = transcriptionService
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let text = try await service.transcribe(fileURL: url,
+                                                        language: language,
+                                                        pairedMac: pairedMac)
+                if Task.isCancelled {
+                    self.handleCancelledTranscription(for: url)
+                    return
+                }
+                try? FileManager.default.removeItem(at: url)
+                self.pendingRecordingURL = nil
+                self.transcript = text
+                self.addHistory(text: text, language: language, macName: macName)
+                self.phase = .done
+                self.copyTranscript(automatic: true)
+            } catch {
+                if Task.isCancelled {
+                    self.handleCancelledTranscription(for: url)
+                } else {
+                    self.lastError = self.transcriptionErrorMessage(for: error)
+                    self.phase = .error
+                }
+            }
         }
-        isProcessing = false
+        transcriptionTask = task
+        defer {
+            transcriptionTask = nil
+            isProcessing = false
+        }
+        await task.value
+    }
+
+    private func handleCancelledTranscription(for url: URL) {
+        try? FileManager.default.removeItem(at: url)
+        if pendingRecordingURL == url {
+            pendingRecordingURL = nil
+        }
+        if phase == .processing {
+            phase = .idle
+        }
+        lastError = nil
+    }
+
+    private func transcriptionErrorMessage(for error: Error) -> String {
+        if let serviceError = error as? TranscriptionServiceError {
+            return serviceError.message(setting: uiLanguage)
+        }
+        return MacLinkClient.message(for: error, setting: uiLanguage)
     }
 
     func resetTranscript() {
+        transcriptionTask?.cancel()
         if let pendingRecordingURL {
             try? FileManager.default.removeItem(at: pendingRecordingURL)
         }
