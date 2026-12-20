@@ -65,6 +65,15 @@ final class SmershTests: XCTestCase {
             .contains("Запись"))
     }
 
+    func testPrivacyWordingIsSingleConsistentSentence() {
+        let key = "Аудио распознаётся на этом iPhone, а при доступном Mac — на нём по Wi-Fi. Облако не используется."
+        XCTAssertEqual(Localizer.t(key, "en"),
+                       "Audio is transcribed on this iPhone, or on your Mac over Wi-Fi when available. No cloud is used.")
+        XCTAssertFalse(Localizer.english.keys.contains { $0.contains("на вашем Mac") },
+                       "Legacy Mac-first privacy wording must be removed")
+        XCTAssertNil(Localizer.english["Аудио распознаётся на этом iPhone (или на вашем Mac в Wi-Fi), в облако ничего не отправляется."])
+    }
+
     // MARK: - Background configuration
 
     func testInfoPlistDeclaresBackgroundAudioAndContinuedProcessing() throws {

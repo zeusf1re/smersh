@@ -654,6 +654,115 @@ final class AppModelRoutingTests: XCTestCase {
         XCTAssertTrue(model.history.isEmpty)
         XCTAssertFalse(model.copiedRecently)
     }
+
+    // MARK: - Recording start re-entrancy
+
+    @MainActor
+    func testDoubleTapDuringStartDoesNotStartSecondRecorder() async throws {
+        let directory = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let recorder = FakeRecordingRecorder()
+        recorder.manualStart = true
+        let model = AppModel(historyStore: HistoryStore(directory: directory),
+                             transcriptionService: makeUnreachableService(),
+                             recorder: recorder)
+        model.uiLanguage = "ru"
+
+        model.toggleRecording()
+        model.toggleRecording()
+        await waitUntil { recorder.startCallCount >= 1 }
+        XCTAssertEqual(recorder.startCallCount, 1,
+                       "A second tap during startup must not start another recorder")
+        XCTAssertNotEqual(model.phase, .recording)
+
+        recorder.completeStart()
+        await waitUntil { model.phase == .recording }
+        XCTAssertEqual(model.phase, .recording)
+        XCTAssertEqual(recorder.startCallCount, 1)
+    }
+
+    @MainActor
+    func testCancelDuringStartDiscardsRecordingAndStaysIdle() async throws {
+        let directory = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let recorder = FakeRecordingRecorder()
+        recorder.manualStart = true
+        let model = AppModel(historyStore: HistoryStore(directory: directory),
+                             transcriptionService: makeUnreachableService(),
+                             recorder: recorder)
+        model.uiLanguage = "ru"
+
+        model.toggleRecording()
+        await waitUntil { recorder.startCallCount == 1 }
+        model.cancelRecording()
+        XCTAssertEqual(recorder.cancelCallCount, 1)
+        XCTAssertEqual(model.phase, .idle)
+
+        recorder.completeStart()
+        await waitUntil { recorder.cancelCallCount >= 2 }
+        XCTAssertEqual(recorder.cancelCallCount, 2,
+                       "Post-await cancellation must stop the recorder")
+        XCTAssertEqual(model.phase, .idle)
+        XCTAssertNil(model.lastError)
+    }
+
+    @MainActor
+    func testUnpairDuringStartCancelsRecorderAndStaysIdle() async throws {
+        let directory = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let recorder = FakeRecordingRecorder()
+        recorder.manualStart = true
+        let model = AppModel(historyStore: HistoryStore(directory: directory),
+                             transcriptionService: makeUnreachableService(),
+                             recorder: recorder)
+        model.uiLanguage = "ru"
+        model.pairedMac = mac
+
+        model.toggleRecording()
+        await waitUntil { recorder.startCallCount == 1 }
+        model.unpair()
+        XCTAssertNil(model.pairedMac)
+        XCTAssertEqual(model.phase, .idle)
+        XCTAssertEqual(recorder.cancelCallCount, 1)
+
+        recorder.completeStart()
+        await waitUntil { recorder.cancelCallCount >= 2 }
+        XCTAssertEqual(recorder.cancelCallCount, 2,
+                       "Post-await cancellation must stop the recorder")
+        XCTAssertEqual(model.phase, .idle)
+        XCTAssertNil(model.lastError)
+    }
+
+    @MainActor
+    func testNormalStartThenStopTranscribesPendingRecording() async throws {
+        let directory = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let recorder = FakeRecordingRecorder()
+        let local = FakeEngine(displayName: "iPhone", isReady: true) { _, _ in "Готово" }
+        let service = TranscriptionService(engineFactory: { _ in local },
+                                           localEngine: local,
+                                           macProbe: { _ in .unreachable })
+        let model = AppModel(historyStore: HistoryStore(directory: directory),
+                             transcriptionService: service,
+                             recorder: recorder)
+        model.uiLanguage = "ru"
+
+        model.toggleRecording()
+        await waitUntil { model.phase == .recording }
+        XCTAssertEqual(model.phase, .recording)
+        XCTAssertEqual(recorder.startCallCount, 1)
+
+        model.toggleRecording()
+        await waitUntil { model.phase == .done }
+        XCTAssertEqual(recorder.stopCallCount, 1)
+        XCTAssertEqual(recorder.cancelCallCount, 0)
+        XCTAssertEqual(model.transcript, "Готово")
+    }
+
+    private func makeUnreachableService() -> TranscriptionService {
+        TranscriptionService(localEngine: FakeEngine(isReady: false) { _, _ in "" },
+                             macProbe: { _ in .unreachable })
+    }
 }
 
 private func makeTempDirectory() throws -> URL {
@@ -671,3 +780,45 @@ private func makeTempAudioFile() throws -> URL {
 }
 
 private struct FakeDownloadFailure: Error {}
+
+@MainActor
+private final class FakeRecordingRecorder: AudioRecorder {
+    var startCallCount = 0
+    var cancelCallCount = 0
+    var stopCallCount = 0
+    var manualStart = false
+    let recordingURL = URL(fileURLWithPath: "/tmp/smersh-fake-recording.m4a")
+    private var startContinuation: CheckedContinuation<URL, Error>?
+
+    override func start() async throws -> URL {
+        startCallCount += 1
+        if manualStart {
+            return try await withCheckedThrowingContinuation { continuation in
+                startContinuation = continuation
+            }
+        }
+        return recordingURL
+    }
+
+    func completeStart() {
+        startContinuation?.resume(returning: recordingURL)
+        startContinuation = nil
+    }
+
+    override func cancel() {
+        cancelCallCount += 1
+    }
+
+    override func stop() -> URL? {
+        stopCallCount += 1
+        return recordingURL
+    }
+}
+
+@MainActor
+private func waitUntil(timeout: TimeInterval = 2, _ condition: () -> Bool) async {
+    let deadline = Date().addingTimeInterval(timeout)
+    while !condition() && Date() < deadline {
+        try? await Task.sleep(nanoseconds: 5_000_000)
+    }
+}

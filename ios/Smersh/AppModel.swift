@@ -15,7 +15,7 @@ enum AppPhase: Equatable {
 
 @MainActor
 final class AppModel: ObservableObject {
-    let recorder = AudioRecorder()
+    let recorder: AudioRecorder
     let historyStore: HistoryStore
     let modelManager: ModelManager
 
@@ -57,12 +57,23 @@ final class AppModel: ObservableObject {
     private let backgroundExecution = BackgroundExecutionManager()
     private var transcriptionTask: Task<Void, Never>?
     private var transcriptionGeneration = 0
+    /// Incremented whenever a start attempt is superseded by `cancelRecording()`,
+    /// `unpair()`, or an audio interruption. A start attempt whose generation no
+    /// longer matches discards its result instead of entering `.recording`.
+    private var recordingStartGeneration = 0
+    /// Generation of the in-flight `recorder.start()`, if any. Guards against
+    /// double-taps starting a second recorder during the async startup window.
+    private var activeRecordingStartGeneration: Int?
+
+    private var isStartingRecording: Bool { activeRecordingStartGeneration != nil }
 
     init(historyStore: HistoryStore = HistoryStore(),
          transcriptionService: TranscriptionService? = nil,
          modelManager: ModelManager? = nil,
+         recorder: AudioRecorder? = nil,
          launchArguments: [String] = ProcessInfo.processInfo.arguments) {
         self.historyStore = historyStore
+        self.recorder = recorder ?? AudioRecorder()
         if let transcriptionService {
             self.transcriptionService = transcriptionService
         } else {
@@ -110,7 +121,7 @@ final class AppModel: ObservableObject {
                                   baseURL: url, token: token)
         }
         history = historyStore.load()
-        recorder.onInterrupted = { [weak self] url in
+        self.recorder.onInterrupted = { [weak self] url in
             self?.handleRecordingInterruption(partialURL: url)
         }
     }
@@ -154,6 +165,7 @@ final class AppModel: ObservableObject {
 
     func unpair() {
         transcriptionGeneration &+= 1
+        recordingStartGeneration &+= 1
         transcriptionTask?.cancel()
         recorder.cancel()
         if let pendingRecordingURL {
@@ -198,6 +210,7 @@ final class AppModel: ObservableObject {
     // MARK: - Recording and transcription
 
     func toggleRecording() {
+        guard !isStartingRecording else { return }
         switch phase {
         case .recording:
             Task { await finishRecording() }
@@ -209,6 +222,15 @@ final class AppModel: ObservableObject {
     }
 
     private func beginRecording() async {
+        guard activeRecordingStartGeneration == nil else { return }
+        recordingStartGeneration &+= 1
+        let generation = recordingStartGeneration
+        activeRecordingStartGeneration = generation
+        defer {
+            if activeRecordingStartGeneration == generation {
+                activeRecordingStartGeneration = nil
+            }
+        }
         if let pendingRecordingURL {
             try? FileManager.default.removeItem(at: pendingRecordingURL)
             self.pendingRecordingURL = nil
@@ -219,12 +241,23 @@ final class AppModel: ObservableObject {
         copiedRecently = false
         do {
             _ = try await recorder.start()
+            guard generation == recordingStartGeneration else {
+                // Cancelled/unpaired during the async start window: stop the
+                // recorder immediately and do not enter `.recording`.
+                recorder.cancel()
+                return
+            }
             phase = .recording
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        } catch RecorderError.cancelled {
+            guard generation == recordingStartGeneration else { return }
+            phase = .idle
         } catch RecorderError.permissionDenied {
+            guard generation == recordingStartGeneration else { return }
             phase = .error
             lastError = t("Нет доступа к микрофону. Разрешите его в настройках iPhone.")
         } catch {
+            guard generation == recordingStartGeneration else { return }
             phase = .error
             lastError = t("Не удалось начать запись.")
         }
@@ -242,7 +275,12 @@ final class AppModel: ObservableObject {
     }
 
     func cancelRecording() {
-        guard phase == .recording else { return }
+        if isStartingRecording {
+            // Cancel an in-flight start; the post-await check discards it.
+            recordingStartGeneration &+= 1
+        } else {
+            guard phase == .recording else { return }
+        }
         recorder.cancel()
         phase = .idle
         lastError = nil
@@ -252,6 +290,7 @@ final class AppModel: ObservableObject {
     /// stops an active recording. The UI leaves `.recording` immediately; a
     /// partial recording is kept and transcribed instead of being discarded.
     private func handleRecordingInterruption(partialURL: URL?) {
+        recordingStartGeneration &+= 1
         interruptionNotice = t("Запись прервана (например, входящим звонком).")
         lastError = nil
         if let partialURL,

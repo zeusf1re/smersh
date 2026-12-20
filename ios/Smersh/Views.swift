@@ -641,7 +641,7 @@ struct DictateScreen: View {
             Text(model.t("Текст автоматически копируется в буфер обмена после распознавания."))
                 .font(.footnote)
                 .foregroundStyle(.secondary)
-            Text(model.t("Аудио распознаётся на этом iPhone (или на вашем Mac в Wi-Fi), в облако ничего не отправляется."))
+            Text(model.t("Аудио распознаётся на этом iPhone, а при доступном Mac — на нём по Wi-Fi. Облако не используется."))
                 .font(.footnote)
                 .foregroundStyle(.secondary)
             Text(model.t("Запись продолжается при заблокированном экране."))

@@ -42,7 +42,6 @@ enum Localizer {
         "Сервер Mac вернул ошибку %d.": "The Mac server returned error %d.",
         "Пустой ответ от Mac.": "Empty response from the Mac.",
         "Некорректный ответ Mac.": "Invalid response from the Mac.",
-        "Соединение": "Connection",
         "Связь работает": "Connection works",
 
         // Dictation
@@ -75,7 +74,6 @@ enum Localizer {
         "Язык распознавания": "Recognition language",
         "Русский": "Russian",
         "Определять автоматически": "Detect automatically",
-        "Язык: %@": "Language: %@",
         "Этот iPhone": "This iPhone",
         "Распознавание на устройстве": "On-device transcription",
         "Нужна модель распознавания": "Recognition model needed",
@@ -83,8 +81,6 @@ enum Localizer {
         "Запись сохранена. Скачайте модель, чтобы распознать её на этом iPhone.":
             "Your recording is saved. Download the model to transcribe it on this iPhone.",
         "Загрузить модель": "Download model",
-        "Аудио распознаётся на этом iPhone (или на вашем Mac в Wi-Fi), в облако ничего не отправляется.":
-            "Audio is transcribed on this iPhone (or on your Mac over Wi-Fi); nothing is sent to the cloud.",
         "Аудио распознаётся на этом iPhone, а при доступном Mac — на нём по Wi-Fi. Облако не используется.":
             "Audio is transcribed on this iPhone, or on your Mac over Wi-Fi when available. No cloud is used.",
         "Подключить Mac": "Connect Mac",
@@ -146,7 +142,6 @@ enum Localizer {
         "Имя": "Name",
         "Адрес": "Address",
         "Проверить связь": "Test connection",
-        "Связь": "Connection",
         "Отключить Mac": "Unpair Mac",
         "Отключить подключение к Mac?": "Disconnect from this Mac?",
         "Язык": "Language",

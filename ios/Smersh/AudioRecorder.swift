@@ -5,6 +5,7 @@ import Foundation
 enum RecorderError: Error {
     case permissionDenied
     case failedToStart
+    case cancelled
     case session(Error)
 }
 
@@ -22,6 +23,64 @@ enum RecordingInterruptionAction: Equatable {
 struct RecordingInterruptionTransition: Equatable {
     let state: RecorderInterruptionState
     let action: RecordingInterruptionAction
+}
+
+/// Serializes `AVAudioSession` work and recorder startup off the main thread.
+///
+/// `AVAudioSession.setCategory`/`setActive` and `AVAudioRecorder` initialization
+/// (which activates the session itself) warn ("can lead to UI unresponsiveness")
+/// when called on the main thread. All of that work runs on one serial queue, so
+/// a deactivation queued by `cleanup()` always completes before the next
+/// `startRecorder(url:)`, without blocking the UI.
+private enum AudioSessionQueue {
+    private static let queue = DispatchQueue(label: "com.smersh.ios.audio-session",
+                                             qos: .userInitiated)
+
+    static func startRecorder(url: URL) async throws -> AVAudioRecorder {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<AVAudioRecorder, Error>) in
+            queue.async {
+                let session = AVAudioSession.sharedInstance()
+                do {
+                    try session.setCategory(.record, mode: .measurement, options: [])
+                    try session.setActive(true)
+                } catch {
+                    continuation.resume(throwing: RecorderError.session(error))
+                    return
+                }
+
+                let settings: [String: Any] = [
+                    AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
+                    AVSampleRateKey: 16000.0,
+                    AVNumberOfChannelsKey: 1,
+                    AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue,
+                    AVEncoderBitRateKey: 32000,
+                ]
+                do {
+                    let recorder = try AVAudioRecorder(url: url, settings: settings)
+                    recorder.isMeteringEnabled = true
+                    guard recorder.prepareToRecord(), recorder.record() else {
+                        deactivateOnQueue(session)
+                        continuation.resume(throwing: RecorderError.failedToStart)
+                        return
+                    }
+                    continuation.resume(returning: recorder)
+                } catch {
+                    deactivateOnQueue(session)
+                    continuation.resume(throwing: RecorderError.session(error))
+                }
+            }
+        }
+    }
+
+    static func deactivate() {
+        queue.async {
+            deactivateOnQueue(AVAudioSession.sharedInstance())
+        }
+    }
+
+    private static func deactivateOnQueue(_ session: AVAudioSession) {
+        try? session.setActive(false, options: .notifyOthersOnDeactivation)
+    }
 }
 
 /// Pure state machine for `AVAudioSession.interruptionNotification`, split out
@@ -44,7 +103,7 @@ enum RecorderInterruptionHandler {
 }
 
 @MainActor
-final class AudioRecorder: ObservableObject {
+class AudioRecorder: ObservableObject {
     @Published private(set) var isRecording = false
     @Published private(set) var elapsed: TimeInterval = 0
     @Published private(set) var level: Float = 0
@@ -59,6 +118,13 @@ final class AudioRecorder: ObservableObject {
     private var timer: Timer?
     private var currentURL: URL?
     private var interruptionObserver: NSObjectProtocol?
+    /// Monotonic token used to detect cancellation during the async startup
+    /// window (permission prompt and audio-session setup on `AudioSessionQueue`).
+    private var startGeneration = 0
+    /// Non-nil while `start()` is in flight, so `cancel()` can invalidate the
+    /// start without queueing a deactivation that would run before the
+    /// in-flight start block finishes.
+    private var activeStartGeneration: Int?
 
     init() {
         // Observe with `object: nil`: the system may post the interruption
@@ -90,44 +156,38 @@ final class AudioRecorder: ObservableObject {
     }
 
     func start() async throws -> URL {
+        startGeneration &+= 1
+        let generation = startGeneration
+        activeStartGeneration = generation
+        defer {
+            if activeStartGeneration == generation {
+                activeStartGeneration = nil
+            }
+        }
+
         let granted = await requestPermission()
+        guard generation == startGeneration else {
+            throw RecorderError.cancelled
+        }
         guard granted else {
             permissionDenied = true
             throw RecorderError.permissionDenied
         }
         permissionDenied = false
 
-        let session = AVAudioSession.sharedInstance()
-        do {
-            try session.setCategory(.record, mode: .measurement, options: [])
-            try session.setActive(true)
-        } catch {
-            throw RecorderError.session(error)
-        }
-
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("smersh-\(UUID().uuidString).m4a")
-        let settings: [String: Any] = [
-            AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
-            AVSampleRateKey: 16000.0,
-            AVNumberOfChannelsKey: 1,
-            AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue,
-            AVEncoderBitRateKey: 32000,
-        ]
-        let recorder: AVAudioRecorder
-        do {
-            recorder = try AVAudioRecorder(url: url, settings: settings)
-            recorder.isMeteringEnabled = true
-            guard recorder.prepareToRecord(), recorder.record() else {
-                try? session.setActive(false)
-                throw RecorderError.failedToStart
-            }
-        } catch let error as RecorderError {
-            try? session.setActive(false)
-            throw error
-        } catch {
-            try? session.setActive(false)
-            throw RecorderError.session(error)
+        // Configuration, activation and recorder startup all happen on
+        // `AudioSessionQueue` off the main thread (see its documentation).
+        let recorder = try await AudioSessionQueue.startRecorder(url: url)
+        guard generation == startGeneration else {
+            // Cancelled during the startup window: stop the recorder right away
+            // and deactivate the session on the serial queue (after the start
+            // block), so no recording is left active.
+            recorder.stop()
+            try? FileManager.default.removeItem(at: url)
+            AudioSessionQueue.deactivate()
+            throw RecorderError.cancelled
         }
 
         self.recorder = recorder
@@ -151,23 +211,29 @@ final class AudioRecorder: ObservableObject {
     }
 
     func cancel() {
+        startGeneration &+= 1
         if let recorder {
             recorder.stop()
         }
         if let currentURL {
             try? FileManager.default.removeItem(at: currentURL)
         }
-        cleanup()
+        // When a start is in flight, its post-await check stops the recorder and
+        // deactivates the session; deactivating here could run before that start
+        // block and leave the session inactive mid-start.
+        cleanup(deactivateSession: activeStartGeneration == nil)
     }
 
-    private func cleanup() {
+    private func cleanup(deactivateSession: Bool = true) {
         stopTimer()
         recorder = nil
         currentURL = nil
         isRecording = false
         elapsed = 0
         level = 0
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        if deactivateSession {
+            AudioSessionQueue.deactivate()
+        }
     }
 
     private func handleInterruption(_ notification: Notification) {

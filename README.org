@@ -33,9 +33,12 @@ or subscriptions.
   summaries), history, last transcript, status, and insertion mode.
 - Optional local Wi-Fi link: the Mac receives audio from an iPhone on the same
   network over HTTP (with an access token and Bonjour discovery), with no cloud.
-- Separate iPhone app in =ios/= (SwiftUI, iOS 17+): pairs with the Mac over
-  Wi-Fi, records with one big button, copies the transcript to the clipboard
-  automatically, and keeps local history. RU/EN interface.
+- Separate iPhone app in =ios/= (SwiftUI, iOS 17+): transcribes on the iPhone
+  with WhisperKit/Core ML (no Mac required), records with one big button,
+  copies the transcript to the clipboard automatically, and keeps local
+  history. The speech model is downloaded on first use, after which the app
+  works fully offline; a paired Mac Wi-Fi link is used automatically when
+  reachable. RU/EN interface.
 - Russian and English interface, following the system language or a manual
   choice.
 - Automatic update check with a manual button in settings; no auto-download.
@@ -176,10 +179,12 @@ ln -s /Applications/Smersh.app/Contents/Helpers/smersh-cli /usr/local/bin/smersh
 
 ** Wi-Fi link
 Enable *Settings → Wi-Fi link* to let an iPhone on the same Wi-Fi network send
-audio to the Mac. On first use macOS asks for Local Network access; choose
-*Allow*. The settings window shows the Mac's URL(s), an access token, and
-buttons to copy or regenerate the token. The link is off by default and
-advertises =_smersh._tcp= over Bonjour.
+audio to the Mac. The link is optional for the iPhone app, which transcribes
+on-device; when a Mac is paired and reachable, the app uses it instead and
+falls back to the iPhone otherwise. On first use macOS asks for Local Network
+access; choose *Allow*. The settings window shows the Mac's URL(s), an access
+token, and buttons to copy or regenerate the token. The link is off by default
+and advertises =_smersh._tcp= over Bonjour.
 
 The HTTP API (default port 8787) uses raw request bodies, not multipart:
 
@@ -214,28 +219,68 @@ curl -X POST "http://192.168.1.10:8787/v1/transcribe?lang=ru&format=txt" \
   requests wait their turn and =busy= is true while work is pending.
 
 ** iPhone app
-The separate SwiftUI app in =ios/= turns an iPhone into a Smersh dictation
-client for the Mac Wi-Fi link. iOS keyboard extensions do not have reliable
-microphone access, so the iPhone app follows the clipboard workflow: open
-Smersh, tap the big record button, speak, tap again; the Mac transcribes the
-recording and the app copies the text to the clipboard, ready to paste into any
-other app.
+The separate SwiftUI app in =ios/= turns an iPhone into a self-contained
+dictation tool; no Mac or account is required. iOS keyboard extensions do not
+have reliable microphone access, so the app follows the clipboard workflow:
+open Smersh, tap the big record button, speak, tap again; the recording is
+transcribed on the iPhone and the app copies the text to the clipboard, ready
+to paste into any other app (it can also be shared, for example to Telegram).
 
-1. On the Mac open *Settings → Wi-Fi link*, enable it, allow Local Network
-   access, and copy the displayed URL and access token.
-2. On the iPhone connect to the same Wi-Fi, open Smersh, pick the discovered
-   Mac (Bonjour =_smersh._tcp=) or enter the URL manually, paste the token, and
-   press *Verify and save*. The token is stored in the iOS Keychain.
-3. Choose the recognition language (RU, EN, or auto) from the globe menu.
-4. Record. When transcription finishes, the transcript appears, is copied to
-   the clipboard automatically, and is saved to local history (search, copy,
-   share, delete, clear, last 100 entries).
-5. *Settings* shows the paired Mac, a *Test connection* button, recognition and
-   interface languages, history controls, and *Unpair Mac*.
+- *Local engine:* WhisperKit 1.2.0 (Core ML) transcribes on the iPhone. Long
+  recordings use incremental audio loading and WhisperKit's voice-activity
+  (VAD) chunking; the chunks are joined in order. Progress and Cancel are
+  shown while transcribing.
+- *Speech model:* downloaded on first local use from *Settings → Speech model*
+  — Fast (~147 MB), Balanced (~487 MB, default), or Quality (~627 MB) — and
+  stored under Application Support, excluded from iCloud backup. The download
+  needs internet access once; afterwards everything works offline, including
+  airplane mode. Free space is checked before downloading; downloads can be
+  cancelled and models deleted.
+- *Optional Mac link:* in *Settings → Connect Mac*, discover a Mac advertising
+  =_smersh._tcp= over Bonjour or enter its URL, paste the access token, and
+  press *Verify and save* (verified against =GET /v1/status= and stored in the
+  iOS Keychain). Before each transcription the app probes the Mac briefly and
+  routes as follows:
+  - No Mac paired → iPhone.
+  - Mac paired, its =GET /v1/status= probe succeeds, and the Mac is idle → Mac.
+  - Mac reachable but busy → iPhone when the local model is ready; otherwise
+    the Mac (the Mac server queues the request).
+  - Mac unreachable, probe timeout (~4 s), or invalid token (401) → iPhone when
+    the local model is ready; otherwise the "model needed" state (the recording
+    is kept and the app offers to download the model).
+  - If a Mac transcription fails with a recoverable error (empty response, 422
+    transcription failed, 5xx server error, or connection error) and the local
+    model is ready, the app retries on the iPhone. Authentication failures
+    (401) are not retried locally.
+- *Background recording:* recording continues while the screen is locked
+  (=UIBackgroundModes: audio=). Audio interruptions (for example a call) stop
+  the recording safely and the partial recording is transcribed. On iOS 26+
+  transcription after stop continues in the background via
+  =BGContinuedProcessingTask= with progress in a Live Activity; on iOS 17–25
+  only the short UIKit background task is available, so a long locked-screen
+  transcription may pause.
+- Recognition language (RU, EN, or auto) from the globe menu, interface
+  language (RU, EN, or system), local history (search, copy, share, delete,
+  clear, last 100 entries), and a *Test connection* / *Unpair Mac* section for
+  the optional Mac.
 
-The Mac must be awake and on the same Wi-Fi network; no cloud is involved.
-The app connects with raw HTTP to the Mac's token-protected port (default
-8787), so both devices must be on the same local network.
+1. On first launch the app opens in local mode; no pairing is required.
+   Download the speech model from *Settings → Speech model* (or accept the
+   download prompt after the first recording).
+2. Choose the recognition language (RU, EN, or auto) from the globe menu.
+3. Record. When transcription finishes, the transcript appears, is copied to
+   the clipboard automatically, and is saved to local history.
+4. Optional Mac link: on the Mac open *Settings → Wi-Fi link*, enable it,
+   allow Local Network access, and copy the displayed URL and access token.
+   On the iPhone connect to the same Wi-Fi, open *Settings → Connect Mac*, pick
+   the discovered Mac (Bonjour =_smersh._tcp=) or enter the URL manually,
+   paste the token, and press *Verify and save*.
+
+Audio is transcribed on the iPhone with Core ML; no cloud speech service or
+telemetry is used. When a Mac is paired, audio is sent only to that Mac over
+the local Wi-Fi network using raw HTTP to its token-protected port (default
+8787). The Mac must be awake and on the same Wi-Fi network when the optional
+Mac path is used.
 
 Building the iPhone app:
 #+begin_src sh
@@ -250,8 +295,9 @@ profile expires after 7 days, so reconnect to the Mac and press Run again to
 refresh it. See [[file:ios/README.md][ios/README.md]] for device and simulator
 instructions.
 
-Automated iOS checks (unit tests + UI tests; live UI tests skip unless
-=SMERSH_TEST_URL= and =SMERSH_TEST_TOKEN= point to a running Mac Wi-Fi link):
+Automated iOS checks (unit tests + UI tests; offline local flows use a fake
+engine, and live Mac UI tests skip unless =SMERSH_TEST_URL= and
+=SMERSH_TEST_TOKEN= point to a running Mac Wi-Fi link):
 
 #+begin_src sh
 make ios-test
@@ -344,7 +390,11 @@ automatically; =NO_LAUNCH_AGENT=1 make install= skips it.
   → Privacy & Security → Local Network). On iOS allow Local Network access for
   Smersh too (Settings → Privacy & Security → Local Network), and make sure the
   Mac is awake with Smersh running. The settings window lists the current URLs;
-  check the token matches on both sides.
+  check the token matches on both sides. The iPhone app keeps working locally
+  when the Mac is unreachable if a speech model is downloaded.
+- *iPhone speech model missing:* the first local transcription needs a model.
+  Download it in *Settings → Speech model* while online; afterwards the app
+  works offline. Reinstalling the app removes the downloaded model.
 - *Wi-Fi link port in use:* change =net_port= in the config (1024–65535) and
   restart Smersh.
 
