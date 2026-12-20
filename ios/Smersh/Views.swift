@@ -760,14 +760,99 @@ struct HistoryRow: View {
 
 struct SettingsScreen: View {
     @ObservedObject var model: AppModel
+    @ObservedObject private var modelManager: ModelManager
     @Environment(\.dismiss) private var dismiss
     @State private var confirmUnpair = false
     @State private var confirmClearHistory = false
+    @State private var confirmDeleteModel = false
     @State private var showPairing = false
+
+    init(model: AppModel) {
+        self.model = model
+        _modelManager = ObservedObject(wrappedValue: model.modelManager)
+    }
+
+    private var presetBinding: Binding<ModelPreset> {
+        Binding(get: { modelManager.preset },
+                set: { modelManager.select(preset: $0) })
+    }
+
+    private var modelStatusColor: Color {
+        switch modelManager.state {
+        case .ready:
+            return .green
+        case .failed:
+            return .red
+        default:
+            return .secondary
+        }
+    }
 
     var body: some View {
         NavigationStack {
             Form {
+                Section {
+                    Picker(model.t("Пресет"), selection: presetBinding) {
+                        ForEach(ModelPreset.allCases) { preset in
+                            Text(modelManager.presetLabel(preset)).tag(preset)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .disabled(modelManager.isDownloading)
+                    .accessibilityIdentifier("modelPresetPicker")
+                    .accessibilityValue(modelManager.presetLabel(modelManager.preset))
+
+                    Text(modelManager.statusText)
+                        .font(.subheadline)
+                        .foregroundStyle(modelStatusColor)
+                        .accessibilityIdentifier("modelStatusText")
+
+                    if modelManager.state == .failed, let message = modelManager.errorMessage {
+                        Text(message)
+                            .font(.footnote)
+                            .foregroundStyle(.red)
+                            .accessibilityIdentifier("modelErrorText")
+                    }
+
+                    if modelManager.isDownloading {
+                        ProgressView(value: modelManager.progress)
+                            .accessibilityIdentifier("modelDownloadProgress")
+                        Button(role: .cancel) {
+                            modelManager.cancel()
+                        } label: {
+                            Label(model.t("Отменить загрузку"), systemImage: "xmark.circle")
+                        }
+                        .accessibilityIdentifier("modelCancelButton")
+                    } else if modelManager.state == .ready {
+                        Button(role: .destructive) {
+                            confirmDeleteModel = true
+                        } label: {
+                            Label(model.t("Удалить модель"), systemImage: "trash")
+                        }
+                        .accessibilityIdentifier("modelDeleteButton")
+                    } else {
+                        Button {
+                            let preset = modelManager.preset
+                            Task { await modelManager.download(preset) }
+                        } label: {
+                            Label(model.t("Загрузить модель"), systemImage: "arrow.down.circle")
+                        }
+                        .accessibilityIdentifier("modelDownloadButton")
+                    }
+
+                    Text(modelManager.availableFreeSpaceText)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("modelFreeSpaceText")
+                } header: {
+                    Text(model.t("Модель распознавания"))
+                        .accessibilityIdentifier("modelSection")
+                } footer: {
+                    Text(model.t("Модель скачивается один раз и после этого работает офлайн."))
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+
                 if let mac = model.pairedMac {
                     Section(model.t("Mac")) {
                         LabeledContent(model.t("Имя"), value: mac.name)
@@ -854,6 +939,9 @@ struct SettingsScreen: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            .onAppear {
+                modelManager.refreshState()
+            }
             .navigationTitle(model.t("Настройки"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -880,6 +968,14 @@ struct SettingsScreen: View {
                 Button(model.t("Отмена"), role: .cancel) {}
             } message: {
                 Text(model.t("Это действие нельзя отменить."))
+            }
+            .alert(model.t("Удалить модель?"), isPresented: $confirmDeleteModel) {
+                Button(model.t("Удалить"), role: .destructive) {
+                    modelManager.delete()
+                }
+                Button(model.t("Отмена"), role: .cancel) {}
+            } message: {
+                Text(model.t("Модель будет удалена с устройства. Её можно скачать снова."))
             }
             .sheet(isPresented: $showPairing) {
                 PairingScreen(model: model)

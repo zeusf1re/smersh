@@ -46,6 +46,22 @@ enum ModelPreset: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
+    /// Russian source label for the preset picker (localized via `Localizer`).
+    var russianTitle: String {
+        switch self {
+        case .fast:
+            return "Быстрая"
+        case .balanced:
+            return "Сбалансированная"
+        case .quality:
+            return "Качественная"
+        }
+    }
+
+    var approximateDownloadMegabytes: Int64 {
+        approximateDownloadBytes / 1_000_000
+    }
+
     /// Extra headroom required on top of the download size before starting.
     static let freeSpaceHeadroomBytes: Int64 = 100_000_000
 
@@ -100,6 +116,32 @@ struct WhisperModelStorage: Sendable {
         modelsRepoDirectory.appendingPathComponent(variant, isDirectory: true)
     }
 
+    /// Hub metadata cache for a model variant:
+    /// `<base>/models/argmaxinc/whisperkit-coreml/.cache/huggingface/download/<variant>/`.
+    /// WhisperKit stores per-file `.metadata` sidecars and `.incomplete` downloads here.
+    func modelCacheDirectory(for variant: String) -> URL {
+        modelsRepoDirectory
+            .appendingPathComponent(".cache", isDirectory: true)
+            .appendingPathComponent("huggingface", isDirectory: true)
+            .appendingPathComponent("download", isDirectory: true)
+            .appendingPathComponent(variant, isDirectory: true)
+    }
+
+    /// Removes the variant's model folder, tokenizer folder (which contains the
+    /// tokenizer's own `.cache`) and the Hub `.cache` metadata for the variant.
+    /// Offline-safe: only local file operations, never touches the network.
+    func removeModelFiles(preset: ModelPreset) throws {
+        let fm = FileManager.default
+        let urls = [
+            modelDirectory(for: preset.variant),
+            tokenizerDirectory(for: preset),
+            modelCacheDirectory(for: preset.variant),
+        ]
+        for url in urls where fm.fileExists(atPath: url.path) {
+            try fm.removeItem(at: url)
+        }
+    }
+
     func tokenizerDirectory(for preset: ModelPreset) -> URL {
         let components = preset.tokenizerRepoID.split(separator: "/").map(String.init)
         var url = baseDirectory.appendingPathComponent("models", isDirectory: true)
@@ -116,14 +158,14 @@ struct WhisperModelStorage: Sendable {
         markExcludedFromBackup(at: baseDirectory)
     }
 
-    /// Re-applies iCloud backup exclusion to the base directory, model repo,
-    /// and tokenizer folders. `isExcludedFromBackup` is not reliably inherited
-    /// by files WhisperKit downloads later, so mark each directory and its
-    /// contained items. Safe to call when nothing has been downloaded yet.
-    func excludeFromBackup(preset: ModelPreset) {
+    /// Excludes the whole model storage tree (models, tokenizers and their
+    /// Hub metadata) from iCloud backup with a single walk rooted at
+    /// `baseDirectory`. `isExcludedFromBackup` is not reliably inherited by
+    /// files WhisperKit downloads later, so every contained item is marked.
+    /// Safe to call when nothing has been downloaded yet. May touch hundreds
+    /// of files for large models, so prefer calling it off the main actor.
+    func excludeFromBackup() {
         markExcludedFromBackup(at: baseDirectory)
-        markExcludedFromBackup(at: modelsRepoDirectory)
-        markExcludedFromBackup(at: tokenizerDirectory(for: preset))
     }
 
     private func markExcludedFromBackup(at root: URL) {
@@ -219,7 +261,15 @@ enum FreeSpaceError: Error {
 
 struct VolumeFreeSpaceProvider: FreeSpaceProviding {
     func availableCapacity(for directory: URL) throws -> Int64 {
-        let values = try directory.resourceValues(forKeys: [
+        // The model directory may not exist yet before the first download; walk
+        // up to the nearest existing ancestor so free-space display works on
+        // the settings screen before any download starts.
+        var existing = directory
+        let fm = FileManager.default
+        while !fm.fileExists(atPath: existing.path), existing.path != "/" {
+            existing = existing.deletingLastPathComponent()
+        }
+        let values = try existing.resourceValues(forKeys: [
             .volumeAvailableCapacityForImportantUsageKey,
             .volumeAvailableCapacityKey,
         ])
@@ -265,16 +315,17 @@ struct WhisperKitModelDownloader: WhisperModelDownloading {
     }
 }
 
-/// Single owner of Whisper model download state. M3 adds the full settings UI
-/// (preset picker, delete) on top of this object.
+/// Single owner of Whisper model download state, preset selection and local
+/// deletion. Exposes read-only state/progress/free space for the settings UI.
 @MainActor
 final class ModelManager: ObservableObject {
     @Published private(set) var preset: ModelPreset
     @Published private(set) var state: ModelDownloadState
     @Published private(set) var progress: Double = 0
     @Published private(set) var errorMessage: String?
+    @Published private(set) var availableFreeSpaceBytes: Int64?
 
-    /// UI language setting used to localize `errorMessage`.
+    /// UI language setting used to localize `errorMessage` and status text.
     var languageSetting: String = "system"
 
     let storage: WhisperModelStorage
@@ -282,6 +333,9 @@ final class ModelManager: ObservableObject {
     private let freeSpaceProvider: any FreeSpaceProviding
     private let downloader: any WhisperModelDownloading
     private var downloadTask: Task<Void, Never>?
+    /// Latest background backup-exclusion walk. Kept so callers/tests can
+    /// await completion without blocking the main actor.
+    private(set) var backupExclusionTask: Task<Void, Never>?
 
     init(storage: WhisperModelStorage = .default,
          defaults: UserDefaults = .standard,
@@ -295,6 +349,7 @@ final class ModelManager: ObservableObject {
         self.preset = preset
         self.state = storage.isReady(preset: preset) ? .ready : .notDownloaded
         self.progress = self.state == .ready ? 1 : 0
+        refreshFreeSpace()
     }
 
     var isDownloading: Bool {
@@ -306,45 +361,131 @@ final class ModelManager: ObservableObject {
         state == .ready && storage.isReady(preset: preset)
     }
 
-    /// Re-checks model presence on disk and re-applies backup exclusion
-    /// (called when the app becomes active again).
+    /// Human-readable status for the settings screen.
+    var statusText: String {
+        Self.statusText(state: state, progress: progress, setting: languageSetting)
+    }
+
+    /// Formatted free-space string for the settings screen.
+    var availableFreeSpaceText: String {
+        guard let availableFreeSpaceBytes else {
+            return t("Не удалось определить")
+        }
+        return Self.formattedFreeSpace(availableFreeSpaceBytes, setting: languageSetting)
+    }
+
+    /// Re-checks model presence on disk, updates free space and re-applies
+    /// backup exclusion (called when the app becomes active again or the
+    /// settings screen appears).
     func refreshState() {
+        refreshFreeSpace()
         guard state != .downloading else { return }
-        storage.excludeFromBackup(preset: preset)
+        scheduleBackupExclusion()
         if storage.isReady(preset: preset) {
             state = .ready
             progress = 1
             errorMessage = nil
+        } else if state == .failed, errorMessage != nil {
+            // Keep a visible failure (e.g. not enough free space) across
+            // Settings re-appear until the next presets/download action.
+            progress = 0
         } else {
             state = .notDownloaded
             progress = 0
+            errorMessage = nil
         }
+    }
+
+    /// Runs the recursive backup-exclusion walk off the main actor. The walk
+    /// can touch hundreds of files for 487/627 MB models, so doing it on the
+    /// main actor would hitch the UI on Settings appear / app activation.
+    private func scheduleBackupExclusion() {
+        let storage = self.storage
+        let previous = backupExclusionTask
+        backupExclusionTask = Task.detached(priority: .utility) {
+            await previous?.value
+            storage.excludeFromBackup()
+        }
+    }
+
+    /// Re-reads free space from the injectable provider. Offline and read-only.
+    func refreshFreeSpace() {
+        availableFreeSpaceBytes = try? freeSpaceProvider.availableCapacity(for: storage.baseDirectory)
     }
 
     private func t(_ russian: String) -> String {
         Localizer.t(russian, languageSetting)
     }
 
-    /// Downloads the model and its tokenizer for `preset`. Sets `preset` as current.
+    /// Switches the active preset. The choice is persisted only after the
+    /// switch is validated (no download in flight) and local readiness has
+    /// been re-checked.
+    func select(preset newPreset: ModelPreset) {
+        guard state != .downloading else { return }
+        if newPreset == preset {
+            refreshState()
+            return
+        }
+        let ready = storage.isReady(preset: newPreset)
+        errorMessage = nil
+        if ready {
+            scheduleBackupExclusion()
+            state = .ready
+            progress = 1
+        } else {
+            state = .notDownloaded
+            progress = 0
+        }
+        self.preset = newPreset
+        ModelPresetStore.save(newPreset, to: defaults)
+        refreshFreeSpace()
+    }
+
+    /// Deletes the current preset's model folder, tokenizer folder and Hub
+    /// `.cache` metadata, then resets download state. Fully offline.
+    func delete() {
+        guard state != .downloading else { return }
+        do {
+            try storage.removeModelFiles(preset: preset)
+            progress = 0
+            errorMessage = nil
+            state = .notDownloaded
+        } catch {
+            // Never claim the model is gone if files remain on disk.
+            let ready = storage.isReady(preset: preset)
+            progress = ready ? 1 : 0
+            state = ready ? .ready : .notDownloaded
+            errorMessage = t("Не удалось удалить модель.")
+        }
+        refreshFreeSpace()
+    }
+
+    /// Downloads the model and its tokenizer for `preset`. The preset is
+    /// persisted only after the download succeeds; validation failures leave
+    /// the previous selection intact.
     func download(_ preset: ModelPreset) async {
         guard state != .downloading else { return }
-        self.preset = preset
-        ModelPresetStore.save(preset, to: defaults)
+        let previousPreset = self.preset
         errorMessage = nil
 
         if storage.isReady(preset: preset) {
-            storage.excludeFromBackup(preset: preset)
+            scheduleBackupExclusion()
+            self.preset = preset
+            ModelPresetStore.save(preset, to: defaults)
             state = .ready
             progress = 1
+            refreshFreeSpace()
             return
         }
 
         do {
             try storage.prepare()
         } catch {
+            self.preset = previousPreset
             state = .failed
             progress = 0
             errorMessage = t("Не удалось подготовить хранилище для модели.")
+            refreshFreeSpace()
             return
         }
 
@@ -352,14 +493,18 @@ final class ModelManager: ObservableObject {
         do {
             available = try freeSpaceProvider.availableCapacity(for: storage.baseDirectory)
         } catch {
+            availableFreeSpaceBytes = nil
+            self.preset = previousPreset
             state = .failed
             progress = 0
             errorMessage = t("Не удалось проверить свободное место на устройстве.")
             return
         }
+        availableFreeSpaceBytes = available
 
         let required = preset.requiredFreeBytes
         guard available >= required else {
+            self.preset = previousPreset
             state = .failed
             progress = 0
             errorMessage = Self.insufficientSpaceMessage(requiredBytes: required,
@@ -368,6 +513,9 @@ final class ModelManager: ObservableObject {
             return
         }
 
+        // Validation passed: this preset is now the active download target,
+        // but it is persisted only once all required files are on disk.
+        self.preset = preset
         state = .downloading
         progress = 0
 
@@ -391,30 +539,43 @@ final class ModelManager: ObservableObject {
                     }
                 }
                 try Task.checkCancellation()
-                storage.excludeFromBackup(preset: preset)
-                guard let self else { return }
+                guard let self else {
+                    Task.detached(priority: .utility) { storage.excludeFromBackup() }
+                    return
+                }
+                self.scheduleBackupExclusion()
                 self.downloadTask = nil
                 if storage.isReady(preset: preset) {
+                    self.preset = preset
+                    ModelPresetStore.save(preset, to: self.defaults)
                     self.progress = 1
                     self.state = .ready
                     self.errorMessage = nil
+                    self.refreshFreeSpace()
                 } else {
+                    self.preset = previousPreset
                     self.progress = 0
                     self.state = .failed
                     self.errorMessage = self.t("Загрузка модели не завершилась. Попробуйте ещё раз.")
+                    self.refreshFreeSpace()
                 }
             } catch is CancellationError {
                 guard let self else { return }
                 self.downloadTask = nil
-                self.progress = storage.isReady(preset: preset) ? 1 : 0
-                self.state = storage.isReady(preset: preset) ? .ready : .notDownloaded
+                self.preset = previousPreset
+                let ready = storage.isReady(preset: previousPreset)
+                self.progress = ready ? 1 : 0
+                self.state = ready ? .ready : .notDownloaded
                 self.errorMessage = nil
+                self.refreshFreeSpace()
             } catch {
                 guard let self else { return }
                 self.downloadTask = nil
+                self.preset = previousPreset
                 self.progress = 0
                 self.state = .failed
                 self.errorMessage = self.t("Не удалось загрузить модель. Проверьте подключение к интернету и свободное место.")
+                self.refreshFreeSpace()
             }
         }
         downloadTask = task
@@ -434,5 +595,44 @@ final class ModelManager: ObservableObject {
         let format = Localizer.t("Недостаточно свободного места для загрузки модели: нужно ~%lld МБ, доступно ~%lld МБ.",
                                  setting)
         return String(format: format, requiredBytes / 1_000_000, availableBytes / 1_000_000)
+    }
+
+    nonisolated static func presetLabel(_ preset: ModelPreset, setting: String) -> String {
+        let title = Localizer.t(preset.russianTitle, setting)
+        let size = String(format: Localizer.t("~%lld МБ", setting),
+                          preset.approximateDownloadMegabytes)
+        return "\(title) — \(size)"
+    }
+
+    func presetLabel(_ preset: ModelPreset) -> String {
+        Self.presetLabel(preset, setting: languageSetting)
+    }
+
+    nonisolated static func statusText(state: ModelDownloadState,
+                                       progress: Double,
+                                       setting: String) -> String {
+        switch state {
+        case .notDownloaded:
+            return Localizer.t("Модель не скачана", setting)
+        case .downloading:
+            let percent = Int((min(max(progress, 0), 1) * 100).rounded())
+            return String(format: Localizer.t("Загрузка… %ld%%", setting), percent)
+        case .ready:
+            return Localizer.t("Модель загружена и готова", setting)
+        case .failed:
+            return Localizer.t("Ошибка загрузки модели", setting)
+        }
+    }
+
+    nonisolated static func formattedFreeSpace(_ bytes: Int64, setting: String) -> String {
+        let value: String
+        if bytes >= 1_000_000_000 {
+            let gigabytes = Double(bytes) / 1_000_000_000
+            value = String(format: "%.1f %@", gigabytes, Localizer.t("ГБ", setting))
+        } else {
+            let megabytes = max(0, bytes) / 1_000_000
+            value = String(format: "%lld %@", megabytes, Localizer.t("МБ", setting))
+        }
+        return String(format: Localizer.t("Доступно: %@", setting), value)
     }
 }

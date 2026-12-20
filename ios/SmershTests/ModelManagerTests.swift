@@ -112,6 +112,7 @@ final class ModelManagerTests: XCTestCase {
                                    downloader: downloader)
 
         await manager.download(.balanced)
+        await manager.backupExclusionTask?.value
 
         XCTAssertEqual(manager.state, .ready)
         XCTAssertEqual(manager.progress, 1)
@@ -151,7 +152,7 @@ final class ModelManagerTests: XCTestCase {
     }
 
     @MainActor
-    func testRefreshStateSyncsDiskAndReappliesBackupExclusion() throws {
+    func testRefreshStateSyncsDiskAndReappliesBackupExclusion() async throws {
         let directory = try makeTempManagerDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let storage = WhisperModelStorage(baseDirectory: directory.appendingPathComponent("whisper"))
@@ -167,6 +168,7 @@ final class ModelManagerTests: XCTestCase {
         try writeRequiredModelFilesForTest(storage: storage, variant: ModelPreset.balanced.variant)
         try writeRequiredTokenizerFilesForTest(storage: storage, repoID: ModelPreset.balanced.tokenizerRepoID)
         manager.refreshState()
+        await manager.backupExclusionTask?.value
 
         XCTAssertEqual(manager.state, .ready)
         XCTAssertEqual(manager.progress, 1)
@@ -183,9 +185,60 @@ final class ModelManagerTests: XCTestCase {
         // Removing a required model file makes the model unavailable again.
         try FileManager.default.removeItem(at: nestedFile)
         manager.refreshState()
+        await manager.backupExclusionTask?.value
         XCTAssertEqual(manager.state, .notDownloaded)
         XCTAssertEqual(manager.progress, 0)
         XCTAssertFalse(storage.isReady(preset: .balanced))
+    }
+
+    @MainActor
+    func testRefreshStateKeepsVisibleDownloadFailureAndClearsWhenReady() async throws {
+        let directory = try makeTempManagerDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storage = WhisperModelStorage(baseDirectory: directory.appendingPathComponent("whisper"))
+        let manager = ModelManager(storage: storage,
+                                   defaults: defaults,
+                                   freeSpaceProvider: FakeFreeSpaceProvider(capacity: 100_000_000),
+                                   downloader: FakeModelDownloader(storage: storage, createsFiles: true))
+        manager.languageSetting = "en"
+
+        await manager.download(.balanced)
+        XCTAssertEqual(manager.state, .failed)
+        let message = try XCTUnwrap(manager.errorMessage)
+        XCTAssertTrue(message.contains("Not enough free space"), "Unexpected message: \(message)")
+
+        // Leaving and re-entering Settings re-runs refreshState; the failure
+        // and its message must stay visible instead of silently reverting.
+        manager.refreshState()
+        await manager.backupExclusionTask?.value
+        XCTAssertEqual(manager.state, .failed)
+        XCTAssertEqual(manager.errorMessage, message)
+        XCTAssertEqual(manager.progress, 0)
+
+        // Switching preset clears the stale error and returns to notDownloaded.
+        manager.select(preset: .quality)
+        XCTAssertEqual(manager.state, .notDownloaded)
+        XCTAssertNil(manager.errorMessage)
+        manager.refreshState()
+        await manager.backupExclusionTask?.value
+        XCTAssertEqual(manager.state, .notDownloaded)
+        XCTAssertNil(manager.errorMessage)
+
+        // Once the model is actually on disk, refresh clears the failure.
+        manager.select(preset: .balanced)
+        await manager.download(.balanced)
+        XCTAssertEqual(manager.state, .failed)
+        XCTAssertNotNil(manager.errorMessage)
+
+        let readyStorage = WhisperModelStorage(baseDirectory: storage.baseDirectory)
+        try writeRequiredModelFilesForTest(storage: readyStorage, variant: ModelPreset.balanced.variant)
+        try writeRequiredTokenizerFilesForTest(storage: readyStorage,
+                                             repoID: ModelPreset.balanced.tokenizerRepoID)
+        manager.refreshState()
+        await manager.backupExclusionTask?.value
+        XCTAssertEqual(manager.state, .ready)
+        XCTAssertEqual(manager.progress, 1)
+        XCTAssertNil(manager.errorMessage)
     }
 
     func testTruncatedModelFileIsRejectedByOfflineReadinessCheck() throws {
@@ -202,6 +255,271 @@ final class ModelManagerTests: XCTestCase {
 
         XCTAssertFalse(storage.isReady(preset: .fast),
                        "A 1-byte weight/model file must be treated as truncated")
+    }
+
+    @MainActor
+    func testDeleteRemovesModelTokenizerAndCacheAndResetsState() async throws {
+        let directory = try makeTempManagerDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storage = WhisperModelStorage(baseDirectory: directory.appendingPathComponent("whisper"))
+        let downloader = FakeModelDownloader(storage: storage, createsFiles: true)
+        let manager = ModelManager(storage: storage,
+                                   defaults: defaults,
+                                   freeSpaceProvider: FakeFreeSpaceProvider(capacity: 2_000_000_000),
+                                   downloader: downloader)
+
+        await manager.download(.balanced)
+        XCTAssertEqual(manager.state, .ready)
+        XCTAssertTrue(storage.isReady(preset: .balanced))
+
+        // Hub metadata sidecars for the current variant live in the repo `.cache`.
+        let balancedCache = storage.modelCacheDirectory(for: ModelPreset.balanced.variant)
+            .appendingPathComponent("AudioEncoder.mlmodelc/weights/weight.bin.metadata")
+        try FileManager.default.createDirectory(at: balancedCache.deletingLastPathComponent(),
+                                                withIntermediateDirectories: true)
+        try Data("meta".utf8).write(to: balancedCache)
+
+        // A second downloaded variant must survive deleting the current one.
+        try writeRequiredModelFilesForTest(storage: storage, variant: ModelPreset.quality.variant)
+        try writeRequiredTokenizerFilesForTest(storage: storage,
+                                             repoID: ModelPreset.quality.tokenizerRepoID)
+        let qualityCache = storage.modelCacheDirectory(for: ModelPreset.quality.variant)
+            .appendingPathComponent("config.json.metadata")
+        try FileManager.default.createDirectory(at: qualityCache.deletingLastPathComponent(),
+                                                withIntermediateDirectories: true)
+        try Data("meta".utf8).write(to: qualityCache)
+
+        let downloaderCallsBefore = downloader.modelCalls + downloader.tokenizerCalls
+
+        manager.delete()
+
+        XCTAssertEqual(manager.state, .notDownloaded)
+        XCTAssertEqual(manager.progress, 0)
+        XCTAssertNil(manager.errorMessage)
+        XCTAssertFalse(manager.isDownloading)
+        XCTAssertFalse(storage.isReady(preset: .balanced))
+        let fm = FileManager.default
+        XCTAssertFalse(fm.fileExists(atPath: storage.modelDirectory(for: ModelPreset.balanced.variant).path))
+        XCTAssertFalse(fm.fileExists(atPath: storage.tokenizerDirectory(for: .balanced).path))
+        XCTAssertFalse(fm.fileExists(atPath: storage.modelCacheDirectory(for: ModelPreset.balanced.variant).path))
+        XCTAssertEqual(downloader.modelCalls + downloader.tokenizerCalls, downloaderCallsBefore,
+                       "Delete must be fully offline and never call the downloader")
+
+        // Other variants and their metadata are untouched.
+        XCTAssertTrue(storage.isReady(preset: .quality))
+        XCTAssertTrue(fm.fileExists(atPath: qualityCache.path))
+
+        // A fresh manager (app relaunch) also sees the model as gone.
+        let reloaded = ModelManager(storage: storage,
+                                    defaults: defaults,
+                                    freeSpaceProvider: FakeFreeSpaceProvider(capacity: 0),
+                                    downloader: FakeModelDownloader(storage: storage, createsFiles: false))
+        XCTAssertEqual(reloaded.state, .notDownloaded)
+        XCTAssertEqual(reloaded.preset, .balanced)
+    }
+
+    @MainActor
+    func testDeleteWorksOfflineWhenFreeSpaceProviderFails() throws {
+        let directory = try makeTempManagerDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storage = WhisperModelStorage(baseDirectory: directory.appendingPathComponent("whisper"))
+        try writeRequiredModelFilesForTest(storage: storage, variant: ModelPreset.balanced.variant)
+        try writeRequiredTokenizerFilesForTest(storage: storage,
+                                             repoID: ModelPreset.balanced.tokenizerRepoID)
+        let manager = ModelManager(storage: storage,
+                                   defaults: defaults,
+                                   freeSpaceProvider: ThrowingFreeSpaceProvider(),
+                                   downloader: FakeModelDownloader(storage: storage, createsFiles: false))
+        manager.refreshState()
+        XCTAssertEqual(manager.state, .ready)
+        XCTAssertNil(manager.availableFreeSpaceBytes)
+
+        manager.delete()
+
+        XCTAssertEqual(manager.state, .notDownloaded)
+        XCTAssertEqual(manager.progress, 0)
+        XCTAssertNil(manager.errorMessage)
+        XCTAssertFalse(storage.isReady(preset: .balanced))
+    }
+
+    @MainActor
+    func testSelectPresetPersistsAfterValidationAndRefreshesState() throws {
+        let directory = try makeTempManagerDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storage = WhisperModelStorage(baseDirectory: directory.appendingPathComponent("whisper"))
+        let manager = ModelManager(storage: storage,
+                                   defaults: defaults,
+                                   freeSpaceProvider: FakeFreeSpaceProvider(capacity: 2_000_000_000),
+                                   downloader: FakeModelDownloader(storage: storage, createsFiles: false))
+        XCTAssertEqual(manager.preset, .balanced)
+        XCTAssertEqual(manager.state, .notDownloaded)
+
+        manager.select(preset: .quality)
+        XCTAssertEqual(manager.preset, .quality)
+        XCTAssertEqual(ModelPresetStore.load(from: defaults), .quality)
+        XCTAssertEqual(manager.state, .notDownloaded)
+        XCTAssertEqual(manager.progress, 0)
+        XCTAssertNil(manager.errorMessage)
+
+        try writeRequiredModelFilesForTest(storage: storage, variant: ModelPreset.fast.variant)
+        try writeRequiredTokenizerFilesForTest(storage: storage, repoID: ModelPreset.fast.tokenizerRepoID)
+        manager.select(preset: .fast)
+        XCTAssertEqual(manager.preset, .fast)
+        XCTAssertEqual(ModelPresetStore.load(from: defaults), .fast)
+        XCTAssertEqual(manager.state, .ready)
+        XCTAssertEqual(manager.progress, 1)
+        XCTAssertTrue(manager.isReady)
+    }
+
+    @MainActor
+    func testSelectAndDeleteAreIgnoredWhileDownloading() async throws {
+        let directory = try makeTempManagerDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storage = WhisperModelStorage(baseDirectory: directory.appendingPathComponent("whisper"))
+        let started = expectation(description: "model download started")
+        let downloader = FakeModelDownloader(storage: storage,
+                                             createsFiles: true,
+                                             modelDelayNanoseconds: 10_000_000_000,
+                                             onModelStart: { started.fulfill() })
+        let manager = ModelManager(storage: storage,
+                                   defaults: defaults,
+                                   freeSpaceProvider: FakeFreeSpaceProvider(capacity: 2_000_000_000),
+                                   downloader: downloader)
+
+        let task = Task { await manager.download(.fast) }
+        await fulfillment(of: [started], timeout: 2)
+        XCTAssertEqual(manager.state, .downloading)
+
+        manager.select(preset: .quality)
+        XCTAssertEqual(manager.preset, .fast, "Selection must be ignored while downloading")
+        XCTAssertEqual(ModelPresetStore.load(from: defaults), .balanced,
+                       "Preset must not be persisted before the download succeeds")
+
+        manager.delete()
+        XCTAssertEqual(manager.state, .downloading, "Delete must be ignored while downloading")
+
+        manager.cancel()
+        await task.value
+
+        XCTAssertEqual(manager.state, .notDownloaded)
+        XCTAssertEqual(manager.progress, 0)
+        XCTAssertNil(manager.errorMessage)
+        XCTAssertEqual(manager.preset, .balanced, "Cancelled download restores the previous preset")
+        XCTAssertEqual(ModelPresetStore.load(from: defaults), .balanced)
+    }
+
+    @MainActor
+    func testDownloadPersistsPresetOnlyAfterSuccess() async throws {
+        let directory = try makeTempManagerDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storage = WhisperModelStorage(baseDirectory: directory.appendingPathComponent("whisper"))
+
+        // Free-space validation failure must not change or persist the preset.
+        let insufficient = ModelManager(storage: storage,
+                                        defaults: defaults,
+                                        freeSpaceProvider: FakeFreeSpaceProvider(capacity: 100_000_000),
+                                        downloader: FakeModelDownloader(storage: storage, createsFiles: true))
+        await insufficient.download(.quality)
+        XCTAssertEqual(insufficient.state, .failed)
+        XCTAssertEqual(insufficient.preset, .balanced)
+        XCTAssertEqual(ModelPresetStore.load(from: defaults), .balanced)
+
+        // Downloader failure must not change or persist the preset either.
+        let failing = ModelManager(storage: storage,
+                                   defaults: defaults,
+                                   freeSpaceProvider: FakeFreeSpaceProvider(capacity: 2_000_000_000),
+                                   downloader: FakeModelDownloader(storage: storage,
+                                                                   createsFiles: false,
+                                                                   modelError: ModelDownloadFailure()))
+        await failing.download(.fast)
+        XCTAssertEqual(failing.state, .failed)
+        XCTAssertEqual(failing.preset, .balanced)
+        XCTAssertEqual(ModelPresetStore.load(from: defaults), .balanced)
+
+        // Success persists the downloaded preset.
+        let downloader = FakeModelDownloader(storage: storage, createsFiles: true)
+        let succeeding = ModelManager(storage: storage,
+                                      defaults: defaults,
+                                      freeSpaceProvider: FakeFreeSpaceProvider(capacity: 2_000_000_000),
+                                      downloader: downloader)
+        await succeeding.download(.fast)
+        XCTAssertEqual(succeeding.state, .ready)
+        XCTAssertEqual(succeeding.progress, 1)
+        XCTAssertNil(succeeding.errorMessage)
+        XCTAssertEqual(succeeding.preset, .fast)
+        XCTAssertEqual(ModelPresetStore.load(from: defaults), .fast)
+        XCTAssertEqual(downloader.modelVariants, [ModelPreset.fast.variant])
+    }
+
+    @MainActor
+    func testFreeSpaceIsExposedAndRefreshedFromProvider() throws {
+        let directory = try makeTempManagerDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storage = WhisperModelStorage(baseDirectory: directory.appendingPathComponent("whisper"))
+        let provider = MutableFreeSpaceProvider(capacity: 123_000_000)
+        let manager = ModelManager(storage: storage,
+                                   defaults: defaults,
+                                   freeSpaceProvider: provider,
+                                   downloader: FakeModelDownloader(storage: storage, createsFiles: false))
+        XCTAssertEqual(manager.availableFreeSpaceBytes, 123_000_000)
+        manager.languageSetting = "en"
+        XCTAssertEqual(manager.availableFreeSpaceText, "Available: 123 MB")
+
+        provider.set(2_500_000_000)
+        manager.refreshState()
+        XCTAssertEqual(manager.availableFreeSpaceBytes, 2_500_000_000)
+        XCTAssertEqual(manager.availableFreeSpaceText, "Available: 2.5 GB")
+        manager.languageSetting = "ru"
+        XCTAssertEqual(manager.availableFreeSpaceText, "Доступно: 2.5 ГБ")
+
+        let unavailable = ModelManager(storage: storage,
+                                       defaults: defaults,
+                                       freeSpaceProvider: ThrowingFreeSpaceProvider(),
+                                       downloader: FakeModelDownloader(storage: storage, createsFiles: false))
+        XCTAssertNil(unavailable.availableFreeSpaceBytes)
+        unavailable.languageSetting = "en"
+        XCTAssertEqual(unavailable.availableFreeSpaceText, "Unavailable")
+        unavailable.languageSetting = "ru"
+        XCTAssertEqual(unavailable.availableFreeSpaceText, "Не удалось определить")
+    }
+
+    func testFreeSpaceFormattingIsLocalized() {
+        XCTAssertEqual(ModelManager.formattedFreeSpace(2_500_000_000, setting: "en"),
+                       "Available: 2.5 GB")
+        XCTAssertEqual(ModelManager.formattedFreeSpace(2_500_000_000, setting: "ru"),
+                       "Доступно: 2.5 ГБ")
+        XCTAssertEqual(ModelManager.formattedFreeSpace(100_000_000, setting: "en"),
+                       "Available: 100 MB")
+        XCTAssertEqual(ModelManager.formattedFreeSpace(100_000_000, setting: "ru"),
+                       "Доступно: 100 МБ")
+        XCTAssertEqual(ModelManager.formattedFreeSpace(0, setting: "en"),
+                       "Available: 0 MB")
+    }
+
+    func testStatusAndPresetLabelsAreLocalized() {
+        XCTAssertEqual(ModelManager.statusText(state: .notDownloaded, progress: 0, setting: "en"),
+                       "Model not downloaded")
+        XCTAssertEqual(ModelManager.statusText(state: .downloading, progress: 0.427, setting: "en"),
+                       "Downloading… 43%")
+        XCTAssertEqual(ModelManager.statusText(state: .ready, progress: 1, setting: "en"),
+                       "Model downloaded and ready")
+        XCTAssertEqual(ModelManager.statusText(state: .failed, progress: 0, setting: "en"),
+                       "Model download failed")
+        XCTAssertEqual(ModelManager.statusText(state: .notDownloaded, progress: 0, setting: "ru"),
+                       "Модель не скачана")
+        XCTAssertEqual(ModelManager.statusText(state: .downloading, progress: 0.5, setting: "ru"),
+                       "Загрузка… 50%")
+
+        let balancedEN = ModelManager.presetLabel(.balanced, setting: "en")
+        XCTAssertTrue(balancedEN.contains("Balanced"), balancedEN)
+        XCTAssertTrue(balancedEN.contains("487"), balancedEN)
+        let balancedRU = ModelManager.presetLabel(.balanced, setting: "ru")
+        XCTAssertTrue(balancedRU.contains("Сбалансированная"), balancedRU)
+        XCTAssertTrue(balancedRU.contains("487"), balancedRU)
+        let fastEN = ModelManager.presetLabel(.fast, setting: "en")
+        XCTAssertTrue(fastEN.contains("Fast"), fastEN)
+        let qualityEN = ModelManager.presetLabel(.quality, setting: "en")
+        XCTAssertTrue(qualityEN.contains("Quality"), qualityEN)
     }
 
     @MainActor
@@ -239,6 +557,35 @@ struct FakeFreeSpaceProvider: FreeSpaceProviding {
         capacity
     }
 }
+
+final class MutableFreeSpaceProvider: FreeSpaceProviding, @unchecked Sendable {
+    private let lock = NSLock()
+    private var capacity: Int64
+
+    init(capacity: Int64) {
+        self.capacity = capacity
+    }
+
+    func set(_ newCapacity: Int64) {
+        lock.lock()
+        capacity = newCapacity
+        lock.unlock()
+    }
+
+    func availableCapacity(for directory: URL) throws -> Int64 {
+        lock.lock()
+        defer { lock.unlock() }
+        return capacity
+    }
+}
+
+struct ThrowingFreeSpaceProvider: FreeSpaceProviding {
+    func availableCapacity(for directory: URL) throws -> Int64 {
+        throw FreeSpaceError.unavailable
+    }
+}
+
+private struct ModelDownloadFailure: Error {}
 
 final class FakeModelDownloader: WhisperModelDownloading, @unchecked Sendable {
     private let lock = NSLock()

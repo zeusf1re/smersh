@@ -75,8 +75,6 @@ final class AppModel: ObservableObject {
             self.transcriptionService = TranscriptionService()
 #endif
         }
-        let resolvedModelManager = modelManager ?? ModelManager()
-        self.modelManager = resolvedModelManager
         let defaults = UserDefaults.standard
         if launchArguments.contains("-uiTestReset") {
             KeychainStore.deleteToken()
@@ -86,7 +84,12 @@ final class AppModel: ObservableObject {
             defaults.removeObject(forKey: "uiLanguage")
             defaults.removeObject(forKey: ModelPresetStore.defaultsKey)
             try? FileManager.default.removeItem(at: historyStore.fileURL)
+            // Start UI tests with no downloaded model so the settings screen
+            // exercises the not-downloaded state deterministically.
+            try? FileManager.default.removeItem(at: WhisperModelStorage.default.baseDirectory)
         }
+        let resolvedModelManager = modelManager ?? ModelManager()
+        self.modelManager = resolvedModelManager
         transcriptionLanguage = defaults.string(forKey: "transcriptionLanguage") ?? "ru"
         uiLanguage = defaults.string(forKey: "uiLanguage") ?? "system"
         resolvedModelManager.languageSetting = uiLanguage

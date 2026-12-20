@@ -181,6 +181,41 @@ final class SmershUITests: XCTestCase {
         app.buttons["settingsDoneButton"].tap()
     }
 
+    func testSettingsModelSectionDefaultsToBalanced() throws {
+        let app = launchFresh()
+        let settings = app.buttons["settingsButton"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 10),
+                      "Expected Settings button on dictation screen")
+        settings.tap()
+
+        let section = app.staticTexts["modelSection"]
+        XCTAssertTrue(section.waitForExistence(timeout: 5),
+                      "Expected Speech model section in Settings")
+        XCTAssertTrue(section.label.localizedCaseInsensitiveContains("speech model"),
+                      "Unexpected model section title: \(section.label)")
+
+        let picker = app.descendants(matching: .any).matching(identifier: "modelPresetPicker").firstMatch
+        XCTAssertTrue(picker.waitForExistence(timeout: 5),
+                      "Expected model preset picker in Settings")
+        let pickerDescription = "\(picker.label) \(picker.value ?? "")"
+        XCTAssertTrue(pickerDescription.contains("Balanced"),
+                      "Expected balanced preset by default; got: \(pickerDescription)")
+
+        let status = app.staticTexts["modelStatusText"]
+        XCTAssertTrue(status.waitForExistence(timeout: 5),
+                      "Expected model status text in Settings")
+        XCTAssertTrue(status.label.contains("Model not downloaded"),
+                      "Unexpected model status: \(status.label)")
+
+        let download = app.buttons["modelDownloadButton"]
+        XCTAssertTrue(download.waitForExistence(timeout: 5),
+                      "Expected Download model button for the not-downloaded state")
+        XCTAssertFalse(app.buttons["modelDeleteButton"].exists,
+                       "Delete model must stay hidden until the model is downloaded")
+        XCTAssertTrue(app.staticTexts["modelFreeSpaceText"].exists,
+                      "Expected free-space row in the model section")
+    }
+
     func testLanguageAndHistorySettings() throws {
         let app = launchFresh()
         XCTAssertTrue(app.buttons["recordButton"].waitForExistence(timeout: 10),

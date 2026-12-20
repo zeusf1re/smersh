@@ -77,9 +77,6 @@ enum Localizer {
         "Модель распознавания не загружена": "Recognition model is not downloaded",
         "Запись сохранена. Скачайте модель, чтобы распознать её на этом iPhone.":
             "Your recording is saved. Download the model to transcribe it on this iPhone.",
-        "Модель не загружена": "Model not downloaded",
-        "Для распознавания на iPhone нужно скачать модель. Скачать сейчас?":
-            "Download the model to transcribe on this iPhone. Download now?",
         "Загрузить модель": "Download model",
         "Аудио распознаётся на этом iPhone (или на вашем Mac в Wi-Fi), в облако ничего не отправляется.":
             "Audio is transcribed on this iPhone (or on your Mac over Wi-Fi); nothing is sent to the cloud.",
@@ -94,7 +91,29 @@ enum Localizer {
             "The recognition model is unavailable. Download it again.",
         "Распознавание отменено.": "Transcription cancelled.",
 
-        // Model download
+        // Model download and settings
+        "Модель распознавания": "Speech model",
+        "Пресет": "Preset",
+        "Быстрая": "Fast",
+        "Сбалансированная": "Balanced",
+        "Качественная": "Quality",
+        "~%lld МБ": "~%lld MB",
+        "Модель не скачана": "Model not downloaded",
+        "Загрузка… %ld%%": "Downloading… %ld%%",
+        "Модель загружена и готова": "Model downloaded and ready",
+        "Ошибка загрузки модели": "Model download failed",
+        "Отменить загрузку": "Cancel download",
+        "Удалить модель": "Delete model",
+        "Удалить модель?": "Delete model?",
+        "Модель будет удалена с устройства. Её можно скачать снова.":
+            "The model will be removed from this iPhone. You can download it again.",
+        "Доступно: %@": "Available: %@",
+        "ГБ": "GB",
+        "МБ": "MB",
+        "Не удалось определить": "Unavailable",
+        "Модель скачивается один раз и после этого работает офлайн.":
+            "The model is downloaded once and then works offline.",
+        "Не удалось удалить модель.": "Could not delete the model.",
         "Не удалось подготовить хранилище для модели.": "Could not prepare storage for the model.",
         "Не удалось проверить свободное место на устройстве.": "Could not check free space on the device.",
         "Недостаточно свободного места для загрузки модели: нужно ~%lld МБ, доступно ~%lld МБ.":
