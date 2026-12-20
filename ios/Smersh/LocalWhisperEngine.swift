@@ -80,7 +80,7 @@ actor LocalWhisperEngine: TranscriptionEngine {
         )
         try Task.checkCancellation()
         let text = Self.joinedText(from: results.map { $0.text })
-        guard !text.isEmpty else {
+        guard !Self.isNoiseTranscript(text) else {
             throw LocalWhisperError.emptyTranscription
         }
         reporter.report(1.0)
@@ -184,6 +184,48 @@ actor LocalWhisperEngine: TranscriptionEngine {
             .filter { !$0.isEmpty }
             .joined(separator: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Mirrors the Mac server's noise filter (`LocalServer.isNoiseTranscript`)
+    /// and adds a repeated-token heuristic for Whisper hallucinations on
+    /// non-speech audio (e.g. "Ничего. Ничего. Ничего.").
+    ///
+    /// The heuristic treats >= 3 identical single-word repetitions as noise.
+    /// This deliberately trades a known false positive: an emphatic utterance
+    /// like "да да да" or "нет нет нет" is also filtered out. Accepted because
+    /// such a bare single-word repetition is rare in dictation and the failure
+    /// mode (silently showing hallucinated filler) is worse.
+    nonisolated static func isNoiseTranscript(_ text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            return true
+        }
+        if trimmed.rangeOfCharacter(from: .alphanumerics) == nil {
+            return true
+        }
+        if trimmed.hasPrefix("[") && trimmed.hasSuffix("]") {
+            return true
+        }
+        let lowered = trimmed.lowercased()
+        let known: Set<String> = [
+            "[blank_audio]", "(music)", "[music]", "[музыка]", "[аплодисменты]",
+            "продолжение следует...", "продолжение следует",
+            "субтитры создавал dimatorzok", "субтитры делал dimatorzok",
+            "субтитры создал dimatorzok", "редактор субтитров а.синецкая",
+            "корректор а.синецкая", "спасибо за просмотр!", "спасибо за просмотр",
+            "подписывайтесь на канал", "amara.org", "www.amara.org",
+        ]
+        if known.contains(lowered) {
+            return true
+        }
+        let words = lowered
+            .split(whereSeparator: { $0.isWhitespace })
+            .map { $0.trimmingCharacters(in: .punctuationCharacters) }
+            .filter { !$0.isEmpty }
+        if words.count >= 3, Set(words).count == 1 {
+            return true
+        }
+        return false
     }
 }
 

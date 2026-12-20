@@ -517,6 +517,48 @@ final class LocalWhisperEngineTests: XCTestCase {
                        "negative inputAudioSeconds falls back to windowId")
     }
 
+    func testIsNoiseTranscriptFlagsEmptyAndMarkers() {
+        XCTAssertTrue(LocalWhisperEngine.isNoiseTranscript(""))
+        XCTAssertTrue(LocalWhisperEngine.isNoiseTranscript("   \n\t "))
+        XCTAssertTrue(LocalWhisperEngine.isNoiseTranscript("[музыка]"))
+        XCTAssertTrue(LocalWhisperEngine.isNoiseTranscript("(music)"))
+        XCTAssertTrue(LocalWhisperEngine.isNoiseTranscript("[аплодисменты]"))
+        XCTAssertTrue(LocalWhisperEngine.isNoiseTranscript("[blank_audio]"))
+        XCTAssertTrue(LocalWhisperEngine.isNoiseTranscript("!!! ... —"))
+    }
+
+    func testIsNoiseTranscriptFlagsKnownHallucinationPhrases() {
+        XCTAssertTrue(LocalWhisperEngine.isNoiseTranscript("Продолжение следует..."))
+        XCTAssertTrue(LocalWhisperEngine.isNoiseTranscript("продолжение следует"))
+        XCTAssertTrue(LocalWhisperEngine.isNoiseTranscript("Субтитры создавал Dimatorzok"))
+        XCTAssertTrue(LocalWhisperEngine.isNoiseTranscript("Субтитры делал Dimatorzok"))
+        XCTAssertTrue(LocalWhisperEngine.isNoiseTranscript("Субтитры создал Dimatorzok"))
+        XCTAssertTrue(LocalWhisperEngine.isNoiseTranscript("Редактор субтитров А.Синецкая"))
+        XCTAssertTrue(LocalWhisperEngine.isNoiseTranscript("Корректор А.Синецкая"))
+        XCTAssertTrue(LocalWhisperEngine.isNoiseTranscript("Спасибо за просмотр!"))
+        XCTAssertTrue(LocalWhisperEngine.isNoiseTranscript("Спасибо за просмотр"))
+        XCTAssertTrue(LocalWhisperEngine.isNoiseTranscript("Подписывайтесь на канал"))
+        XCTAssertTrue(LocalWhisperEngine.isNoiseTranscript("www.amara.org"))
+        XCTAssertTrue(LocalWhisperEngine.isNoiseTranscript("amara.org"))
+    }
+
+    func testIsNoiseTranscriptFlagsRepeatedSingleToken() {
+        XCTAssertTrue(LocalWhisperEngine.isNoiseTranscript("Ничего. Ничего. Ничего."))
+        XCTAssertTrue(LocalWhisperEngine.isNoiseTranscript("ничего ничего ничего"))
+        XCTAssertTrue(LocalWhisperEngine.isNoiseTranscript("Ничего!\nНичего...\nничего,"))
+    }
+
+    func testIsNoiseTranscriptKeepsNormalSpeech() {
+        XCTAssertFalse(LocalWhisperEngine.isNoiseTranscript("Привет, это тестовая запись."))
+        XCTAssertFalse(LocalWhisperEngine.isNoiseTranscript("да"))
+        XCTAssertFalse(LocalWhisperEngine.isNoiseTranscript("да да"),
+                       "Only two repeats must not be treated as noise")
+        XCTAssertFalse(LocalWhisperEngine.isNoiseTranscript("один два"))
+        XCTAssertFalse(LocalWhisperEngine.isNoiseTranscript("Ничего, ничего, всё нормально"),
+                       "Multiple distinct tokens must not be treated as noise")
+        XCTAssertFalse(LocalWhisperEngine.isNoiseTranscript("Hello world, this is a test."))
+    }
+
     func testFakeLocalEngineSlowModeEmitsProgressAndCanBeCancelled() async throws {
         let fileURL = try makeTempAudioFile()
         defer { try? FileManager.default.removeItem(at: fileURL) }
