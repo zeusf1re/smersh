@@ -9,11 +9,15 @@ final class SmershUITests: XCTestCase {
         ProcessInfo.processInfo.environment[name] ?? ""
     }
 
-    private func launchFresh(useFakeLocalEngine: Bool = true) -> XCUIApplication {
+    private func launchFresh(useFakeLocalEngine: Bool = true,
+                             slowFakeLocalEngine: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         var arguments = ["-uiTestReset", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         if useFakeLocalEngine {
             arguments.append("-uiTestUseFakeLocalEngine")
+        }
+        if slowFakeLocalEngine {
+            arguments.append("-uiTestSlowFakeEngine")
         }
         app.launchArguments = arguments
         app.launch()
@@ -118,6 +122,35 @@ final class SmershUITests: XCTestCase {
 
         app.buttons["clearTranscriptButton"].tap()
         XCTAssertTrue(recordButton.waitForExistence(timeout: 5))
+    }
+
+    func testCancelTranscriptionDuringProcessing() throws {
+        let app = launchFresh(slowFakeLocalEngine: true)
+        let recordButton = app.buttons["recordButton"]
+        XCTAssertTrue(recordButton.waitForExistence(timeout: 10),
+                      "Expected dictation screen at launch")
+
+        recordButton.tap()
+        allowMicrophoneIfPrompted(in: app)
+        let cancelRecording = app.buttons["cancelRecordingButton"]
+        XCTAssertTrue(cancelRecording.waitForExistence(timeout: 10), "Expected recording state")
+        sleep(1)
+        recordButton.tap()
+
+        let cancelTranscription = app.buttons["cancelTranscriptionButton"]
+        XCTAssertTrue(cancelTranscription.waitForExistence(timeout: 5),
+                      "Expected Cancel button while transcribing")
+        let progressText = app.staticTexts["transcriptionProgressText"]
+        XCTAssertTrue(progressText.waitForExistence(timeout: 5),
+                      "Expected transcription progress text while processing")
+
+        cancelTranscription.tap()
+        let transcript = app.staticTexts["transcriptText"]
+        XCTAssertFalse(transcript.waitForExistence(timeout: 3),
+                       "Cancelled transcription must not produce a transcript")
+        XCTAssertFalse(cancelTranscription.exists)
+        XCTAssertTrue(recordButton.waitForExistence(timeout: 5))
+        XCTAssertTrue(recordButton.isHittable, "Record button must be usable after cancelling")
     }
 
     func testMacPairingConnectionAndRecordingFlow() throws {

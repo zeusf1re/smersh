@@ -111,7 +111,8 @@ struct TranscriptionService {
 
     func transcribe(fileURL: URL,
                     language: String,
-                    pairedMac: PairedMac?) async throws -> TranscriptionOutput {
+                    pairedMac: PairedMac?,
+                    progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> TranscriptionOutput {
         try Task.checkCancellation()
         let probeResult: ProbeResult
         if let pairedMac {
@@ -129,18 +130,24 @@ struct TranscriptionService {
         case .mac(let mac):
             let engine = engineFactory(mac)
             do {
-                let text = try await engine.transcribe(fileURL: fileURL, language: language)
+                let text = try await engine.transcribe(fileURL: fileURL,
+                                                       language: language,
+                                                       progress: progress)
                 return TranscriptionOutput(text: text, engineName: engine.displayName)
             } catch {
                 try Task.checkCancellation()
                 guard Self.isRecoverableMacFailure(error), localEngine.isReady else {
                     throw error
                 }
-                let text = try await localEngine.transcribe(fileURL: fileURL, language: language)
+                let text = try await localEngine.transcribe(fileURL: fileURL,
+                                                            language: language,
+                                                            progress: progress)
                 return TranscriptionOutput(text: text, engineName: localEngine.displayName)
             }
         case .local:
-            let text = try await localEngine.transcribe(fileURL: fileURL, language: language)
+            let text = try await localEngine.transcribe(fileURL: fileURL,
+                                                        language: language,
+                                                        progress: progress)
             return TranscriptionOutput(text: text, engineName: localEngine.displayName)
         case .needsModel:
             throw TranscriptionServiceError.needsModel

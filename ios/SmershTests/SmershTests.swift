@@ -55,6 +55,84 @@ final class SmershTests: XCTestCase {
         }
     }
 
+    func testLocalizationIncludesProgressInterruptionAndBackgroundStrings() {
+        XCTAssertEqual(Localizer.t("Распознаю… %d%%", "en"), "Transcribing… %d%%")
+        XCTAssertEqual(Localizer.t("Распознаю… %d%%", "ru"), "Распознаю… %d%%")
+        XCTAssertEqual(Localizer.t("Отмена", "en"), "Cancel")
+        XCTAssertFalse(Localizer.t("Запись прервана (например, входящим звонком).", "en")
+            .contains("Запись"))
+        XCTAssertFalse(Localizer.t("Запись продолжается при заблокированном экране.", "en")
+            .contains("Запись"))
+    }
+
+    // MARK: - Background configuration
+
+    func testInfoPlistDeclaresBackgroundAudioAndContinuedProcessing() throws {
+        let backgroundModes = try XCTUnwrap(
+            Bundle.main.object(forInfoDictionaryKey: "UIBackgroundModes") as? [String],
+            "Info.plist must declare UIBackgroundModes"
+        )
+        XCTAssertTrue(backgroundModes.contains("audio"),
+                      "Locked-screen recording requires UIBackgroundModes audio")
+
+        let permittedIdentifiers = try XCTUnwrap(
+            Bundle.main.object(forInfoDictionaryKey: "BGTaskSchedulerPermittedIdentifiers") as? [String],
+            "Info.plist must declare BGTaskSchedulerPermittedIdentifiers"
+        )
+        XCTAssertTrue(
+            permittedIdentifiers.contains(BackgroundTaskConfiguration.continuedProcessingPermittedIdentifier),
+            "Expected \(BackgroundTaskConfiguration.continuedProcessingPermittedIdentifier) in \(permittedIdentifiers)"
+        )
+        XCTAssertNotNil(Bundle.main.object(forInfoDictionaryKey: "NSMicrophoneUsageDescription") as? String)
+    }
+
+    func testBackgroundTaskConfigurationUsesBundlePrefixedWildcard() throws {
+        let identifier = BackgroundTaskConfiguration.continuedProcessingIdentifier
+        XCTAssertTrue(identifier.hasSuffix(".*"))
+        XCTAssertTrue(identifier.hasPrefix("com.smersh.ios."))
+        XCTAssertEqual(identifier, BackgroundTaskConfiguration.continuedProcessingPermittedIdentifier,
+                       "register/submit identifier must match the Info.plist wildcard")
+        let permittedIdentifiers = try XCTUnwrap(
+            Bundle.main.object(forInfoDictionaryKey: "BGTaskSchedulerPermittedIdentifiers") as? [String]
+        )
+        XCTAssertTrue(permittedIdentifiers.contains(identifier),
+                      "register(forTaskWithIdentifier:) requires an Info.plist entry")
+    }
+
+    func testLiveActivityProgressUpdatesCoalesceAtFivePercentDeltas() {
+        XCTAssertEqual(ContinuedProcessingJob.minimumLiveActivityProgressDelta, 0.05, accuracy: 0.0001)
+        XCTAssertFalse(ContinuedProcessingJob.shouldUpdateLiveActivity(progress: 0.01, lastReported: 0))
+        XCTAssertFalse(ContinuedProcessingJob.shouldUpdateLiveActivity(progress: 0.049, lastReported: 0))
+        XCTAssertTrue(ContinuedProcessingJob.shouldUpdateLiveActivity(progress: 0.05, lastReported: 0))
+        XCTAssertFalse(ContinuedProcessingJob.shouldUpdateLiveActivity(progress: 0.07, lastReported: 0.05))
+        XCTAssertTrue(ContinuedProcessingJob.shouldUpdateLiveActivity(progress: 0.10, lastReported: 0.05))
+        XCTAssertTrue(ContinuedProcessingJob.shouldUpdateLiveActivity(progress: 1.0, lastReported: 0.97),
+                      "Completion always updates the Live Activity")
+    }
+
+    func testContinuedProcessingRegistryTracksSingleInFlightJob() {
+        let registry = ContinuedProcessingRegistry.shared
+        let first = ContinuedProcessingJob(title: "Smersh",
+                                           subtitle: "Распознаю…",
+                                           progressFormat: "Распознаю… %d%%")
+        let second = ContinuedProcessingJob(title: "Smersh",
+                                            subtitle: "Распознаю…",
+                                            progressFormat: "Распознаю… %d%%")
+        registry.store(first)
+        XCTAssertTrue(registry.currentJobForAttachment() === first)
+
+        let replaced = registry.store(second)
+        XCTAssertTrue(replaced === first, "Storing a new job returns the replaced job")
+        XCTAssertTrue(registry.currentJobForAttachment() === second)
+
+        registry.clear(first)
+        XCTAssertTrue(registry.currentJobForAttachment() === second,
+                      "A stale clear must not remove the current job")
+
+        registry.clear(second)
+        XCTAssertNil(registry.currentJobForAttachment())
+    }
+
     // MARK: - URL normalization
 
     func testNormalizeBaseURL() {

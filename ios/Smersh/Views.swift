@@ -431,6 +431,22 @@ struct DictateScreen: View {
                 .font(.subheadline.weight(.medium))
                 .accessibilityIdentifier("cancelRecordingButton")
             }
+
+            if model.phase == .processing {
+                Button(model.t("Отмена")) {
+                    model.cancelTranscription()
+                }
+                .font(.subheadline.weight(.medium))
+                .accessibilityIdentifier("cancelTranscriptionButton")
+            }
+
+            if let notice = model.interruptionNotice, model.phase != .recording {
+                Text(notice)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .accessibilityIdentifier("interruptionNotice")
+            }
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 8)
@@ -466,9 +482,18 @@ struct DictateScreen: View {
                 .font(.subheadline.weight(.medium))
                 .foregroundStyle(Theme.recording)
         case .processing:
-            Text(model.t("Распознаю…"))
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(.secondary)
+            VStack(spacing: 8) {
+                Text(processingProgressText)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("transcriptionProgressText")
+                if let progress = model.transcriptionProgress {
+                    ProgressView(value: progress)
+                        .progressViewStyle(.linear)
+                        .frame(maxWidth: 220)
+                        .accessibilityIdentifier("transcriptionProgressBar")
+                }
+            }
         case .done:
             Label(model.t("Готово"), systemImage: "checkmark.circle.fill")
                 .font(.subheadline.weight(.semibold))
@@ -482,6 +507,14 @@ struct DictateScreen: View {
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(Theme.accent)
         }
+    }
+
+    private var processingProgressText: String {
+        if let progress = model.transcriptionProgress {
+            let percent = Int((min(1, max(0, progress)) * 100).rounded())
+            return String(format: model.t("Распознаю… %d%%"), percent)
+        }
+        return model.t("Распознаю…")
     }
 
     private var needsModelCard: some View {
@@ -611,6 +644,10 @@ struct DictateScreen: View {
             Text(model.t("Аудио распознаётся на этом iPhone (или на вашем Mac в Wi-Fi), в облако ничего не отправляется."))
                 .font(.footnote)
                 .foregroundStyle(.secondary)
+            Text(model.t("Запись продолжается при заблокированном экране."))
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("backgroundRecordingNote")
         }
         .cardStyle(padding: 14)
     }

@@ -6,7 +6,18 @@ protocol TranscriptionEngine {
     var displayName: String { get }
     /// Readiness without performing network requests or loading models.
     var isReady: Bool { get }
-    func transcribe(fileURL: URL, language: String) async throws -> String
+    /// Transcribes the audio file. `progress` receives 0...1 fractions and may
+    /// be called from any thread; callers marshal updates to the main actor.
+    func transcribe(fileURL: URL,
+                    language: String,
+                    progress: @escaping @Sendable (Double) -> Void) async throws -> String
+}
+
+extension TranscriptionEngine {
+    /// Convenience for callers that do not display progress.
+    func transcribe(fileURL: URL, language: String) async throws -> String {
+        try await transcribe(fileURL: fileURL, language: language, progress: { _ in })
+    }
 }
 
 /// Mac backend backed by the existing Wi-Fi link HTTP API.
@@ -28,7 +39,12 @@ struct MacEngine: TranscriptionEngine {
                   displayName: pairedMac.name)
     }
 
-    func transcribe(fileURL: URL, language: String) async throws -> String {
+    /// The Mac Wi-Fi link API exposes a single async upload response without
+    /// server-side progress, so this engine reports no fine-grained progress
+    /// (the UI stays indeterminate for the Mac path).
+    func transcribe(fileURL: URL,
+                    language: String,
+                    progress: @escaping @Sendable (Double) -> Void) async throws -> String {
         try await client.transcribe(fileURL: fileURL,
                                     language: language,
                                     filename: "recording.m4a")

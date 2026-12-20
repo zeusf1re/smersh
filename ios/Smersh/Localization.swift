@@ -52,6 +52,11 @@ enum Localizer {
         "Нажмите, чтобы начать запись": "Tap to start recording",
         "Идёт запись… Нажмите, чтобы остановить": "Recording… Tap to stop",
         "Распознаю…": "Transcribing…",
+        "Распознаю… %d%%": "Transcribing… %d%%",
+        "Запись прервана (например, входящим звонком).":
+            "Recording was interrupted (for example by a phone call).",
+        "Запись продолжается при заблокированном экране.":
+            "Recording continues while the screen is locked.",
         "Ошибка": "Error",
         "Нет доступа к микрофону. Разрешите его в настройках iPhone.":
             "Microphone access is off. Allow it in iPhone Settings.",

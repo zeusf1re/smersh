@@ -400,6 +400,111 @@ final class AppModelRoutingTests: XCTestCase {
         XCTAssertEqual(manager.state, .failed)
     }
 
+    // MARK: - Transcription progress
+
+    @MainActor
+    func testTranscriptionProgressIsMonotonicAndClamped() async throws {
+        let directory = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let fileURL = try makeTempAudioFile()
+        defer { try? FileManager.default.removeItem(at: fileURL) }
+
+        let engine = FakeEngine(displayName: "iPhone",
+                                isReady: true,
+                                progressValues: [0.4, 0.9, 0.2, 1.5]) { _, _ in
+            try await Task.sleep(nanoseconds: 400_000_000)
+            return "Готово"
+        }
+        let service = TranscriptionService(engineFactory: { _ in engine },
+                                           localEngine: engine,
+                                           macProbe: { _ in .unreachable })
+        let model = AppModel(historyStore: HistoryStore(directory: directory),
+                             transcriptionService: service)
+        model.uiLanguage = "ru"
+        model.stagePendingRecording(url: fileURL, language: "ru")
+
+        let runTask = Task { await model.transcribePending() }
+        let deadline = Date().addingTimeInterval(2)
+        while Date() < deadline {
+            if model.transcriptionProgress == 1.0 { break }
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+        XCTAssertEqual(model.phase, .processing)
+        XCTAssertEqual(model.transcriptionProgress, 1.0,
+                       "Progress must clamp to 1 and never go backwards")
+        await runTask.value
+
+        XCTAssertEqual(model.phase, .done)
+        XCTAssertEqual(model.transcript, "Готово")
+        XCTAssertNil(model.transcriptionProgress, "Progress must clear when transcription ends")
+    }
+
+    @MainActor
+    func testTranscriptionProgressIgnoresBackwardsUpdates() async throws {
+        let directory = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let fileURL = try makeTempAudioFile()
+        defer { try? FileManager.default.removeItem(at: fileURL) }
+
+        let engine = FakeEngine(displayName: "iPhone",
+                                isReady: true,
+                                progressValues: [0.6, 0.2, -3]) { _, _ in
+            try await Task.sleep(nanoseconds: 400_000_000)
+            return "Готово"
+        }
+        let service = TranscriptionService(engineFactory: { _ in engine },
+                                           localEngine: engine,
+                                           macProbe: { _ in .unreachable })
+        let model = AppModel(historyStore: HistoryStore(directory: directory),
+                             transcriptionService: service)
+        model.uiLanguage = "ru"
+        model.stagePendingRecording(url: fileURL, language: "ru")
+
+        let runTask = Task { await model.transcribePending() }
+        let deadline = Date().addingTimeInterval(2)
+        while Date() < deadline {
+            if model.transcriptionProgress == 0.6 { break }
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+        XCTAssertEqual(model.transcriptionProgress ?? -1, 0.6, accuracy: 0.0001)
+        await runTask.value
+        XCTAssertNil(model.transcriptionProgress)
+    }
+
+    @MainActor
+    func testCancelledTranscriptionClearsProgress() async throws {
+        let directory = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let fileURL = try makeTempAudioFile()
+        defer { try? FileManager.default.removeItem(at: fileURL) }
+
+        let started = expectation(description: "engine started")
+        let engine = FakeEngine(displayName: "iPhone",
+                                isReady: true,
+                                progressValues: [0.3]) { _, _ in
+            started.fulfill()
+            try await Task.sleep(nanoseconds: 10_000_000_000)
+            return "late"
+        }
+        let service = TranscriptionService(engineFactory: { _ in engine },
+                                           localEngine: engine,
+                                           macProbe: { _ in .unreachable })
+        let model = AppModel(historyStore: HistoryStore(directory: directory),
+                             transcriptionService: service)
+        model.uiLanguage = "ru"
+        model.stagePendingRecording(url: fileURL, language: "ru")
+
+        let runTask = Task { await model.transcribePending() }
+        await fulfillment(of: [started], timeout: 2)
+        model.cancelTranscription()
+        await runTask.value
+
+        XCTAssertEqual(model.phase, .idle)
+        XCTAssertNil(model.transcriptionProgress)
+        XCTAssertNil(model.pendingRecordingURL)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fileURL.path))
+    }
+
     // MARK: - Cancellation
 
     @MainActor

@@ -25,6 +25,7 @@
 		A90A13984C617887ED33DEB9 /* TranscriptionService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D55D37096176EBF76F31E2F /* TranscriptionService.swift */; };
 		BB7AA1E40F412CE7607E2E2B /* AudioRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 650A5714340726FB7AA94FFE /* AudioRecorder.swift */; };
 		BCDF14E678BC2963B0A4EE64 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = 92349854922C16F86A10D46F /* InfoPlist.strings */; };
+		BF2D8F3A6690ECF6EFB51063 /* BackgroundExecution.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D8D946859BF4CF8E5AD7DD0 /* BackgroundExecution.swift */; };
 		C5552C9AE1F468E919537350 /* AppModelRoutingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 115F46CDB20CF48ACE4B1294 /* AppModelRoutingTests.swift */; };
 		D452CD1EB097AC3C7A0D8A70 /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66DBD4C0120271CD7A67419E /* Models.swift */; };
 		F2EC0C844315310E029715B3 /* Localization.swift in Sources */ = {isa = PBXBuildFile; fileRef = F104C5F24EB3267478DBD41F /* Localization.swift */; };
@@ -55,6 +56,7 @@
 		35A3EC3D98A7F6B3007F29CE /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		39DFAB82D329EFC514213A64 /* SmershUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = SmershUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		3BCF85D40DC9D0D48151E471 /* SmershTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = SmershTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		3D8D946859BF4CF8E5AD7DD0 /* BackgroundExecution.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundExecution.swift; sourceTree = "<group>"; };
 		5B59D84BBEDCA828F0FBEBC8 /* SmershUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SmershUITests.swift; sourceTree = "<group>"; };
 		5EA11C5B387C116F8E1A2D95 /* Smersh.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Smersh.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		64F7534D390746915232AAE3 /* ModelManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelManager.swift; sourceTree = "<group>"; };
@@ -101,6 +103,7 @@
 				DC94BB8B5AF35129F0BC72AA /* AppModel.swift */,
 				8E1879D8CF459E17EB81ACD5 /* Assets.xcassets */,
 				650A5714340726FB7AA94FFE /* AudioRecorder.swift */,
+				3D8D946859BF4CF8E5AD7DD0 /* BackgroundExecution.swift */,
 				2235F7E66F4D5BB6D129EA03 /* FakeLocalEngine.swift */,
 				F104C5F24EB3267478DBD41F /* Localization.swift */,
 				C114FFB11A3E151A7F3684E4 /* LocalWhisperEngine.swift */,
@@ -282,6 +285,7 @@
 			files = (
 				08BFDA22837F7CDAB34A04CD /* AppModel.swift in Sources */,
 				BB7AA1E40F412CE7607E2E2B /* AudioRecorder.swift in Sources */,
+				BF2D8F3A6690ECF6EFB51063 /* BackgroundExecution.swift in Sources */,
 				85D4E60D059428A77B6F376F /* FakeLocalEngine.swift in Sources */,
 				85B1043C0429B42EC0E22EC7 /* LocalWhisperEngine.swift in Sources */,
 				F2EC0C844315310E029715B3 /* Localization.swift in Sources */,

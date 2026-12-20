@@ -1,3 +1,4 @@
+import AVFoundation
 import XCTest
 @testable import Smersh
 
@@ -465,6 +466,127 @@ final class LocalWhisperEngineTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: fileURL.path),
                       "Fake engine must not modify or upload audio")
     }
+
+    func testLocalEngineProgressFractionWindowMappingClampsToUnitRange() {
+        // 60 s file → 2 windows of 30 s. Sentinel inputAudioSeconds (0.001) is
+        // ignored and windowId drives the estimate.
+        XCTAssertEqual(LocalWhisperEngine.progressFraction(windowId: 0,
+                                                           inputAudioSeconds: 0.001,
+                                                           totalDuration: 60),
+                       0.5, accuracy: 0.0001)
+        XCTAssertEqual(LocalWhisperEngine.progressFraction(windowId: 1,
+                                                           inputAudioSeconds: 0.001,
+                                                           totalDuration: 60),
+                       1.0, accuracy: 0.0001)
+        XCTAssertEqual(LocalWhisperEngine.progressFraction(windowId: 99,
+                                                           inputAudioSeconds: 0.001,
+                                                           totalDuration: 60),
+                       1.0, accuracy: 0.0001,
+                       "windowId beyond the file must clamp to 1")
+        XCTAssertEqual(LocalWhisperEngine.progressFraction(windowId: 0,
+                                                           inputAudioSeconds: 0.001,
+                                                           totalDuration: 300),
+                       0.1, accuracy: 0.0001)
+        XCTAssertEqual(LocalWhisperEngine.progressFraction(windowId: -3,
+                                                           inputAudioSeconds: 0.001,
+                                                           totalDuration: 60),
+                       0, accuracy: 0.0001,
+                       "negative windowId must clamp to 0")
+        XCTAssertEqual(LocalWhisperEngine.progressFraction(windowId: 0,
+                                                           inputAudioSeconds: 0.001,
+                                                           totalDuration: 0),
+                       0)
+        XCTAssertEqual(LocalWhisperEngine.progressFraction(windowId: 0,
+                                                           inputAudioSeconds: 0.001,
+                                                           totalDuration: .nan),
+                       0)
+
+        // A plausible inputAudioSeconds (>= 1 s) is honoured and clamped.
+        XCTAssertEqual(LocalWhisperEngine.progressFraction(windowId: 0,
+                                                           inputAudioSeconds: 45,
+                                                           totalDuration: 60),
+                       0.75, accuracy: 0.0001)
+        XCTAssertEqual(LocalWhisperEngine.progressFraction(windowId: 0,
+                                                           inputAudioSeconds: 120,
+                                                           totalDuration: 60),
+                       1.0, accuracy: 0.0001)
+        XCTAssertEqual(LocalWhisperEngine.progressFraction(windowId: 0,
+                                                           inputAudioSeconds: -5,
+                                                           totalDuration: 60),
+                       0.5, accuracy: 0.0001,
+                       "negative inputAudioSeconds falls back to windowId")
+    }
+
+    func testFakeLocalEngineSlowModeEmitsProgressAndCanBeCancelled() async throws {
+        let fileURL = try makeTempAudioFile()
+        defer { try? FileManager.default.removeItem(at: fileURL) }
+        let collector = ProgressCollector()
+        let engine = FakeLocalEngine(delayNanoseconds: 20_000_000)
+        let text = try await engine.transcribe(fileURL: fileURL, language: "ru") { value in
+            collector.append(value)
+        }
+        XCTAssertEqual(text, FakeLocalEngine.defaultTranscript)
+        XCTAssertEqual(collector.values, [0.5, 1.0])
+
+        let slow = FakeLocalEngine(delayNanoseconds: 10_000_000_000)
+        let task = Task { try await slow.transcribe(fileURL: fileURL, language: "ru") { _ in } }
+        try await Task.sleep(nanoseconds: 20_000_000)
+        task.cancel()
+        do {
+            _ = try await task.value
+            XCTFail("Expected cancellation")
+        } catch is CancellationError {
+            // Expected.
+        }
+    }
+}
+
+final class ProgressCollector: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage: [Double] = []
+
+    func append(_ value: Double) {
+        lock.lock()
+        storage.append(value)
+        lock.unlock()
+    }
+
+    var values: [Double] {
+        lock.lock()
+        defer { lock.unlock() }
+        return storage
+    }
+}
+
+final class RecorderInterruptionTests: XCTestCase {
+    func testInterruptionBeganWhileRecordingStopsRecording() {
+        let transition = RecorderInterruptionHandler.transition(state: .normal,
+                                                               type: .began,
+                                                               isRecording: true)
+        XCTAssertEqual(transition,
+                       RecordingInterruptionTransition(state: .interrupted, action: .stopRecording))
+    }
+
+    func testInterruptionBeganWhileIdleOnlyUpdatesState() {
+        let transition = RecorderInterruptionHandler.transition(state: .normal,
+                                                               type: .began,
+                                                               isRecording: false)
+        XCTAssertEqual(transition,
+                       RecordingInterruptionTransition(state: .interrupted, action: .none))
+    }
+
+    func testInterruptionEndedRestoresSession() {
+        let transition = RecorderInterruptionHandler.transition(state: .interrupted,
+                                                               type: .ended,
+                                                               isRecording: false)
+        XCTAssertEqual(transition,
+                       RecordingInterruptionTransition(state: .normal, action: .sessionRestored))
+        let again = RecorderInterruptionHandler.transition(state: .normal,
+                                                          type: .ended,
+                                                          isRecording: false)
+        XCTAssertEqual(again,
+                       RecordingInterruptionTransition(state: .normal, action: .sessionRestored))
+    }
 }
 
 // MARK: - Mac engine
@@ -685,20 +807,28 @@ final class FakeEngine: TranscriptionEngine {
     private(set) var transcribeCallCount = 0
     private(set) var receivedFileURL: URL?
     private(set) var receivedLanguage: String?
+    private let progressValues: [Double]
     private let handler: (URL, String) async throws -> String
 
     init(displayName: String = "Fake Engine",
          isReady: Bool = true,
+         progressValues: [Double] = [],
          handler: @escaping (URL, String) async throws -> String) {
         self.displayName = displayName
         self.isReady = isReady
+        self.progressValues = progressValues
         self.handler = handler
     }
 
-    func transcribe(fileURL: URL, language: String) async throws -> String {
+    func transcribe(fileURL: URL,
+                    language: String,
+                    progress: @escaping @Sendable (Double) -> Void) async throws -> String {
         transcribeCallCount += 1
         receivedFileURL = fileURL
         receivedLanguage = language
+        for value in progressValues {
+            progress(value)
+        }
         return try await handler(fileURL, language)
     }
 }

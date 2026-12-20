@@ -23,6 +23,10 @@ final class AppModel: ObservableObject {
     @Published var phase: AppPhase = .idle
     @Published var transcript = ""
     @Published var lastError: String?
+    /// 0...1 progress while transcribing locally, `nil` when indeterminate
+    /// (for example on the Mac path).
+    @Published var transcriptionProgress: Double?
+    @Published var interruptionNotice: String?
     @Published var history: [HistoryItem] = []
     @Published var copiedRecently = false
     @Published var copiedHistoryID: UUID?
@@ -50,7 +54,9 @@ final class AppModel: ObservableObject {
 
     private let defaults = UserDefaults.standard
     private let transcriptionService: TranscriptionService
+    private let backgroundExecution = BackgroundExecutionManager()
     private var transcriptionTask: Task<Void, Never>?
+    private var transcriptionGeneration = 0
 
     init(historyStore: HistoryStore = HistoryStore(),
          transcriptionService: TranscriptionService? = nil,
@@ -61,11 +67,15 @@ final class AppModel: ObservableObject {
             self.transcriptionService = transcriptionService
         } else {
 #if DEBUG
-            if launchArguments.contains("-uiTestUseFakeLocalEngine") {
+            let useFakeEngine = launchArguments.contains("-uiTestUseFakeLocalEngine")
+                || launchArguments.contains("-uiTestSlowFakeEngine")
+            if useFakeEngine {
                 // UI-test only: deterministic offline local engine (no WhisperKit,
-                // no model download, no Mac probe/network).
+                // no model download, no Mac probe/network). `-uiTestSlowFakeEngine`
+                // delays the result so `.processing` and Cancel are observable.
+                let slow = launchArguments.contains("-uiTestSlowFakeEngine")
                 self.transcriptionService = TranscriptionService(
-                    localEngine: FakeLocalEngine(),
+                    localEngine: FakeLocalEngine(delayNanoseconds: slow ? 8_000_000_000 : 0),
                     macProbe: { _ in .unreachable }
                 )
             } else {
@@ -100,6 +110,9 @@ final class AppModel: ObservableObject {
                                   baseURL: url, token: token)
         }
         history = historyStore.load()
+        recorder.onInterrupted = { [weak self] url in
+            self?.handleRecordingInterruption(partialURL: url)
+        }
     }
 
     func t(_ russian: String) -> String {
@@ -140,6 +153,7 @@ final class AppModel: ObservableObject {
     }
 
     func unpair() {
+        transcriptionGeneration &+= 1
         transcriptionTask?.cancel()
         recorder.cancel()
         if let pendingRecordingURL {
@@ -153,6 +167,8 @@ final class AppModel: ObservableObject {
         phase = .idle
         transcript = ""
         lastError = nil
+        transcriptionProgress = nil
+        interruptionNotice = nil
         copiedRecently = false
         connectionTestMessage = nil
         connectionTestOK = false
@@ -198,6 +214,7 @@ final class AppModel: ObservableObject {
             self.pendingRecordingURL = nil
         }
         lastError = nil
+        interruptionNotice = nil
         transcript = ""
         copiedRecently = false
         do {
@@ -231,6 +248,23 @@ final class AppModel: ObservableObject {
         lastError = nil
     }
 
+    /// Called by `AudioRecorder` when an audio interruption (phone call, Siri)
+    /// stops an active recording. The UI leaves `.recording` immediately; a
+    /// partial recording is kept and transcribed instead of being discarded.
+    private func handleRecordingInterruption(partialURL: URL?) {
+        interruptionNotice = t("Запись прервана (например, входящим звонком).")
+        lastError = nil
+        if let partialURL,
+           FileManager.default.fileExists(atPath: partialURL.path) {
+            pendingRecordingURL = partialURL
+            pendingLanguage = transcriptionLanguage
+            phase = .idle
+            Task { await transcribePending() }
+        } else {
+            phase = .idle
+        }
+    }
+
     var canRetry: Bool {
         pendingRecordingURL != nil
     }
@@ -241,7 +275,9 @@ final class AppModel: ObservableObject {
     }
 
     func cancelTranscription() {
+        transcriptionGeneration &+= 1
         transcriptionTask?.cancel()
+        transcriptionProgress = nil
     }
 
     private(set) var isProcessing = false
@@ -261,15 +297,33 @@ final class AppModel: ObservableObject {
         isProcessing = true
         phase = .processing
         lastError = nil
+        transcriptionProgress = nil
+        transcriptionGeneration &+= 1
+        let generation = transcriptionGeneration
         let language = pendingLanguage
         let pairedMac = self.pairedMac
         let service = transcriptionService
+        backgroundExecution.begin(title: BackgroundTaskConfiguration.continuedProcessingTitle,
+                                  subtitle: t("Распознаю…"),
+                                  progressFormat: t("Распознаю… %d%%"))
         let task = Task { @MainActor [weak self] in
             guard let self else { return }
+            var succeeded = false
+            defer {
+                self.backgroundExecution.end(success: succeeded)
+                self.transcriptionProgress = nil
+            }
             do {
-                let output = try await service.transcribe(fileURL: url,
-                                                         language: language,
-                                                         pairedMac: pairedMac)
+                let output = try await service.transcribe(
+                    fileURL: url,
+                    language: language,
+                    pairedMac: pairedMac,
+                    progress: { [weak self] fraction in
+                        Task { @MainActor [weak self] in
+                            self?.applyTranscriptionProgress(fraction, generation: generation)
+                        }
+                    }
+                )
                 if Task.isCancelled {
                     self.handleCancelledTranscription(for: url)
                     return
@@ -279,6 +333,7 @@ final class AppModel: ObservableObject {
                 self.transcript = output.text
                 self.addHistory(text: output.text, language: language, macName: output.engineName)
                 self.phase = .done
+                succeeded = true
                 self.copyTranscript(automatic: true)
             } catch TranscriptionServiceError.needsModel {
                 if Task.isCancelled {
@@ -305,6 +360,17 @@ final class AppModel: ObservableObject {
         await task.value
     }
 
+    private func applyTranscriptionProgress(_ fraction: Double, generation: Int) {
+        guard generation == transcriptionGeneration,
+              isProcessing,
+              phase == .processing,
+              fraction.isFinite else { return }
+        let clamped = min(1, max(0, fraction))
+        let updated = max(transcriptionProgress ?? 0, clamped)
+        transcriptionProgress = updated
+        backgroundExecution.update(progress: updated)
+    }
+
     private func handleCancelledTranscription(for url: URL) {
         try? FileManager.default.removeItem(at: url)
         if pendingRecordingURL == url {
@@ -314,6 +380,7 @@ final class AppModel: ObservableObject {
             phase = .idle
         }
         lastError = nil
+        transcriptionProgress = nil
     }
 
     private func transcriptionErrorMessage(for error: Error) -> String {
@@ -362,6 +429,7 @@ final class AppModel: ObservableObject {
     }
 
     func resetTranscript() {
+        transcriptionGeneration &+= 1
         transcriptionTask?.cancel()
         if let pendingRecordingURL {
             try? FileManager.default.removeItem(at: pendingRecordingURL)
@@ -370,6 +438,8 @@ final class AppModel: ObservableObject {
         phase = .idle
         transcript = ""
         lastError = nil
+        transcriptionProgress = nil
+        interruptionNotice = nil
         copiedRecently = false
     }
 
