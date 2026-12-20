@@ -71,10 +71,20 @@ struct MacLinkClient {
     }
 
     func status() async throws -> MacServerStatus {
+        try await fetchStatus(timeout: 12)
+    }
+
+    /// Short, bounded `GET /v1/status` used to decide between Mac and local
+    /// transcription. Does not change the longer `status()`/`transcribe()` timeouts.
+    func probe(timeout: TimeInterval) async throws -> MacServerStatus {
+        try await fetchStatus(timeout: timeout)
+    }
+
+    private func fetchStatus(timeout: TimeInterval) async throws -> MacServerStatus {
         guard let url = endpoint("/v1/status") else { throw MacLinkError.invalidURL }
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
-        request.timeoutInterval = 12
+        request.timeoutInterval = timeout
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         let data: Data
         let response: URLResponse

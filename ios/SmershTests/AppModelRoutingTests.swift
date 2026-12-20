@@ -1,30 +1,6 @@
 import XCTest
 @testable import Smersh
 
-final class FakeTranscriptionEngine: TranscriptionEngine {
-    let displayName: String
-    let isReady: Bool
-    private(set) var transcribeCallCount = 0
-    private(set) var receivedFileURL: URL?
-    private(set) var receivedLanguage: String?
-    private let handler: (URL, String) async throws -> String
-
-    init(displayName: String = "Fake Engine",
-         isReady: Bool = true,
-         handler: @escaping (URL, String) async throws -> String) {
-        self.displayName = displayName
-        self.isReady = isReady
-        self.handler = handler
-    }
-
-    func transcribe(fileURL: URL, language: String) async throws -> String {
-        transcribeCallCount += 1
-        receivedFileURL = fileURL
-        receivedLanguage = language
-        return try await handler(fileURL, language)
-    }
-}
-
 final class AppModelRoutingTests: XCTestCase {
     private let mac = PairedMac(name: "Test Mac",
                                 baseURL: URL(string: "http://192.168.1.10:8787")!,
@@ -47,20 +23,46 @@ final class AppModelRoutingTests: XCTestCase {
     // MARK: - Routing
 
     @MainActor
+    func testFakeLocalEngineLaunchArgumentUsesOfflineEngine() async throws {
+        let directory = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let fileURL = try makeTempAudioFile()
+        defer { try? FileManager.default.removeItem(at: fileURL) }
+
+        let model = AppModel(historyStore: HistoryStore(directory: directory),
+                             launchArguments: ["-uiTestUseFakeLocalEngine"])
+        model.uiLanguage = "ru"
+        model.stagePendingRecording(url: fileURL, language: "ru")
+
+        await model.transcribePending()
+
+        XCTAssertEqual(model.phase, .done)
+        XCTAssertEqual(model.transcript, FakeLocalEngine.defaultTranscript)
+        XCTAssertEqual(model.history.first?.macName, "iPhone")
+        XCTAssertNil(model.pendingRecordingURL)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fileURL.path))
+        XCTAssertTrue(model.copiedRecently)
+    }
+
+    @MainActor
     func testTranscribePendingRoutesThroughInjectedEngineAndRecordsSuccess() async throws {
         let directory = try makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let fileURL = try makeTempAudioFile()
         defer { try? FileManager.default.removeItem(at: fileURL) }
 
-        let engine = FakeTranscriptionEngine { _, _ in "Привет" }
+        let engine = FakeEngine(displayName: "Test Mac", isReady: true) { _, _ in "Привет" }
+        let local = FakeEngine(displayName: "iPhone", isReady: true) { _, _ in
+            XCTFail("Local engine must not be used when Mac is reachable and idle")
+            return ""
+        }
         var factoryCalls = 0
         var factoryMac: PairedMac?
         let service = TranscriptionService(engineFactory: { pairedMac in
             factoryCalls += 1
             factoryMac = pairedMac
             return engine
-        })
+        }, localEngine: local, macProbe: { _ in .reachable(busy: false) })
         let model = AppModel(historyStore: HistoryStore(directory: directory),
                              transcriptionService: service)
         model.uiLanguage = "ru"
@@ -74,6 +76,7 @@ final class AppModelRoutingTests: XCTestCase {
         XCTAssertEqual(engine.transcribeCallCount, 1)
         XCTAssertEqual(engine.receivedFileURL, fileURL)
         XCTAssertEqual(engine.receivedLanguage, "en")
+        XCTAssertEqual(local.transcribeCallCount, 0)
         XCTAssertEqual(model.phase, .done)
         XCTAssertEqual(model.transcript, "Привет")
         XCTAssertNil(model.lastError)
@@ -86,20 +89,53 @@ final class AppModelRoutingTests: XCTestCase {
     }
 
     @MainActor
-    func testTranscribePendingUnpairedKeepsNotPairedErrorAndSkipsEngine() async throws {
+    func testTranscribePendingPairedBusyRoutesToLocalWhenModelReady() async throws {
         let directory = try makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let fileURL = try makeTempAudioFile()
         defer { try? FileManager.default.removeItem(at: fileURL) }
 
-        let engine = FakeTranscriptionEngine { _, _ in
-            XCTFail("Engine must not be called when unpaired")
+        let macEngine = FakeEngine(displayName: "Test Mac", isReady: true) { _, _ in
+            XCTFail("Mac engine must not be used when Mac is busy and local model is ready")
+            return ""
+        }
+        let local = FakeEngine(displayName: "iPhone", isReady: true) { _, _ in "Локально" }
+        let service = TranscriptionService(engineFactory: { _ in macEngine },
+                                           localEngine: local,
+                                           macProbe: { _ in .reachable(busy: true) })
+        let model = AppModel(historyStore: HistoryStore(directory: directory),
+                             transcriptionService: service)
+        model.uiLanguage = "ru"
+        model.pairedMac = mac
+        model.stagePendingRecording(url: fileURL, language: "ru")
+
+        await model.transcribePending()
+
+        XCTAssertEqual(macEngine.transcribeCallCount, 0)
+        XCTAssertEqual(local.transcribeCallCount, 1)
+        XCTAssertEqual(model.phase, .done)
+        XCTAssertEqual(model.transcript, "Локально")
+        XCTAssertEqual(model.history.first?.macName, "iPhone")
+    }
+
+    @MainActor
+    func testTranscribePendingUnpairedWithoutModelNeedsModelAndPreservesRecording() async throws {
+        let directory = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let fileURL = try makeTempAudioFile()
+        defer { try? FileManager.default.removeItem(at: fileURL) }
+
+        let local = FakeEngine(displayName: "iPhone", isReady: false) { _, _ in
+            XCTFail("Local engine must not be called without a model")
             return ""
         }
         var factoryCalls = 0
         let service = TranscriptionService(engineFactory: { _ in
             factoryCalls += 1
-            return engine
+            return local
+        }, localEngine: local, macProbe: { _ in
+            XCTFail("Mac probe must not run when unpaired")
+            return .unreachable
         })
         let model = AppModel(historyStore: HistoryStore(directory: directory),
                              transcriptionService: service)
@@ -110,14 +146,49 @@ final class AppModelRoutingTests: XCTestCase {
         await model.transcribePending()
 
         XCTAssertEqual(factoryCalls, 0)
-        XCTAssertEqual(engine.transcribeCallCount, 0)
-        XCTAssertEqual(model.phase, .error)
-        XCTAssertEqual(model.lastError, "Сначала подключите Mac.")
+        XCTAssertEqual(local.transcribeCallCount, 0)
+        XCTAssertEqual(model.phase, .needsModel)
+        XCTAssertNil(model.lastError)
         XCTAssertEqual(model.pendingRecordingURL, fileURL)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: fileURL.path))
         XCTAssertTrue(model.canRetry)
         XCTAssertFalse(model.isProcessing)
         XCTAssertTrue(model.transcript.isEmpty)
         XCTAssertTrue(model.history.isEmpty)
+        XCTAssertFalse(model.copiedRecently)
+    }
+
+    @MainActor
+    func testTranscribePendingUnpairedWithModelUsesLocalEngine() async throws {
+        let directory = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let fileURL = try makeTempAudioFile()
+        defer { try? FileManager.default.removeItem(at: fileURL) }
+
+        let local = FakeEngine(displayName: "iPhone", isReady: true) { _, _ in "Локальный текст" }
+        let service = TranscriptionService(engineFactory: { _ in
+            XCTFail("Mac engine factory must not be called when unpaired")
+            return local
+        }, localEngine: local, macProbe: { _ in
+            XCTFail("Mac probe must not run when unpaired")
+            return .unreachable
+        })
+        let model = AppModel(historyStore: HistoryStore(directory: directory),
+                             transcriptionService: service)
+        model.uiLanguage = "ru"
+        model.pairedMac = nil
+        model.stagePendingRecording(url: fileURL, language: "en")
+
+        await model.transcribePending()
+
+        XCTAssertEqual(local.transcribeCallCount, 1)
+        XCTAssertEqual(local.receivedLanguage, "en")
+        XCTAssertEqual(model.phase, .done)
+        XCTAssertEqual(model.transcript, "Локальный текст")
+        XCTAssertNil(model.pendingRecordingURL)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fileURL.path))
+        XCTAssertEqual(model.history.first?.macName, "iPhone")
+        XCTAssertTrue(model.copiedRecently)
     }
 
     @MainActor
@@ -127,10 +198,12 @@ final class AppModelRoutingTests: XCTestCase {
         let fileURL = try makeTempAudioFile()
         defer { try? FileManager.default.removeItem(at: fileURL) }
 
-        let engine = FakeTranscriptionEngine { _, _ in
+        let engine = FakeEngine(displayName: "Test Mac", isReady: true) { _, _ in
             throw MacLinkError.server(500, "boom")
         }
-        let service = TranscriptionService(engineFactory: { _ in engine })
+        let service = TranscriptionService(engineFactory: { _ in engine },
+                                           localEngine: FakeEngine(isReady: false) { _, _ in "" },
+                                           macProbe: { _ in .reachable(busy: false) })
         let model = AppModel(historyStore: HistoryStore(directory: directory),
                              transcriptionService: service)
         model.uiLanguage = "ru"
@@ -149,6 +222,184 @@ final class AppModelRoutingTests: XCTestCase {
         XCTAssertTrue(model.history.isEmpty)
     }
 
+    @MainActor
+    func testTranscribePendingLocalEmptyResultMapsToLocalizedError() async throws {
+        let directory = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let fileURL = try makeTempAudioFile()
+        defer { try? FileManager.default.removeItem(at: fileURL) }
+
+        let local = FakeEngine(displayName: "iPhone", isReady: true) { _, _ in
+            throw LocalWhisperError.emptyTranscription
+        }
+        let service = TranscriptionService(engineFactory: { _ in
+            XCTFail("Mac engine must not be used when unpaired")
+            return local
+        }, localEngine: local, macProbe: { _ in .unreachable })
+        let model = AppModel(historyStore: HistoryStore(directory: directory),
+                             transcriptionService: service)
+        model.uiLanguage = "ru"
+        model.pairedMac = nil
+        model.stagePendingRecording(url: fileURL, language: "ru")
+
+        await model.transcribePending()
+
+        XCTAssertEqual(model.phase, .error)
+        XCTAssertEqual(model.lastError, "Не удалось распознать речь.")
+        XCTAssertEqual(model.pendingRecordingURL, fileURL)
+        XCTAssertFalse(model.isProcessing)
+        XCTAssertTrue(model.history.isEmpty)
+    }
+
+    @MainActor
+    func testDownloadModelAndTranscribeCompletesAfterNeedsModel() async throws {
+        let directory = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let suiteName = "smersh-appmodel-model-tests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let fileURL = try makeTempAudioFile()
+        defer { try? FileManager.default.removeItem(at: fileURL) }
+
+        let storage = WhisperModelStorage(baseDirectory: directory.appendingPathComponent("whisper", isDirectory: true))
+        let local = FakeEngine(displayName: "iPhone", isReady: false) { _, _ in "Локальный текст" }
+        let service = TranscriptionService(engineFactory: { _ in
+            XCTFail("Mac engine must not be used when unpaired")
+            return local
+        }, localEngine: local, macProbe: { _ in
+            XCTFail("Mac probe must not run when unpaired")
+            return .unreachable
+        })
+        let downloader = FakeModelDownloader(storage: storage, createsFiles: true)
+        let manager = ModelManager(storage: storage,
+                                   defaults: defaults,
+                                   freeSpaceProvider: FakeFreeSpaceProvider(capacity: 2_000_000_000),
+                                   downloader: downloader)
+        let model = AppModel(historyStore: HistoryStore(directory: directory),
+                             transcriptionService: service,
+                             modelManager: manager)
+        model.uiLanguage = "ru"
+        model.pairedMac = nil
+        model.stagePendingRecording(url: fileURL, language: "ru")
+
+        await model.transcribePending()
+        XCTAssertEqual(model.phase, .needsModel)
+        XCTAssertEqual(model.pendingRecordingURL, fileURL)
+
+        // The model becomes available after download; the preserved recording is transcribed.
+        local.isReady = true
+        await model.downloadModelAndTranscribe()
+
+        XCTAssertEqual(downloader.modelCalls, 1)
+        XCTAssertEqual(downloader.tokenizerCalls, 1)
+        XCTAssertEqual(manager.state, .ready)
+        XCTAssertEqual(local.transcribeCallCount, 1)
+        XCTAssertEqual(model.phase, .done)
+        XCTAssertEqual(model.transcript, "Локальный текст")
+        XCTAssertEqual(model.history.first?.text, "Локальный текст")
+        XCTAssertEqual(model.history.first?.macName, "iPhone")
+        XCTAssertNil(model.pendingRecordingURL)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fileURL.path))
+        XCTAssertFalse(model.isProcessing)
+        XCTAssertTrue(model.copiedRecently)
+    }
+
+    @MainActor
+    func testDownloadModelAndTranscribeKeepsRecordingWhenDownloadFails() async throws {
+        let directory = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let suiteName = "smersh-appmodel-model-tests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let fileURL = try makeTempAudioFile()
+        defer { try? FileManager.default.removeItem(at: fileURL) }
+
+        let storage = WhisperModelStorage(baseDirectory: directory.appendingPathComponent("whisper", isDirectory: true))
+        let local = FakeEngine(displayName: "iPhone", isReady: false) { _, _ in
+            XCTFail("Local engine must not run when the model is missing")
+            return ""
+        }
+        let service = TranscriptionService(engineFactory: { _ in local },
+                                           localEngine: local,
+                                           macProbe: { _ in .unreachable })
+        let downloader = FakeModelDownloader(storage: storage, createsFiles: true)
+        let manager = ModelManager(storage: storage,
+                                   defaults: defaults,
+                                   freeSpaceProvider: FakeFreeSpaceProvider(capacity: 100_000_000),
+                                   downloader: downloader)
+        let model = AppModel(historyStore: HistoryStore(directory: directory),
+                             transcriptionService: service,
+                             modelManager: manager)
+        model.uiLanguage = "ru"
+        model.pairedMac = nil
+        model.stagePendingRecording(url: fileURL, language: "ru")
+
+        await model.transcribePending()
+        XCTAssertEqual(model.phase, .needsModel)
+
+        await model.downloadModelAndTranscribe()
+
+        XCTAssertEqual(downloader.modelCalls, 0)
+        XCTAssertEqual(model.phase, .error)
+        XCTAssertEqual(model.lastError, manager.errorMessage)
+        XCTAssertNotNil(model.lastError)
+        XCTAssertEqual(model.pendingRecordingURL, fileURL)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: fileURL.path))
+        XCTAssertTrue(model.canRetry)
+        XCTAssertFalse(model.isProcessing)
+        XCTAssertTrue(model.transcript.isEmpty)
+        XCTAssertTrue(model.history.isEmpty)
+    }
+
+    @MainActor
+    func testUnpairDuringModelDownloadDoesNotResurrectStaleError() async throws {
+        let directory = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let suiteName = "smersh-appmodel-model-tests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let fileURL = try makeTempAudioFile()
+        defer { try? FileManager.default.removeItem(at: fileURL) }
+
+        let storage = WhisperModelStorage(baseDirectory: directory.appendingPathComponent("whisper", isDirectory: true))
+        let local = FakeEngine(displayName: "iPhone", isReady: false) { _, _ in
+            XCTFail("Local engine must not run")
+            return ""
+        }
+        let service = TranscriptionService(engineFactory: { _ in local },
+                                           localEngine: local,
+                                           macProbe: { _ in .unreachable })
+        let started = expectation(description: "model download started")
+        let downloader = FakeModelDownloader(storage: storage,
+                                             createsFiles: false,
+                                             modelDelayNanoseconds: 150_000_000,
+                                             onModelStart: { started.fulfill() },
+                                             modelError: FakeDownloadFailure())
+        let manager = ModelManager(storage: storage,
+                                   defaults: defaults,
+                                   freeSpaceProvider: FakeFreeSpaceProvider(capacity: 2_000_000_000),
+                                   downloader: downloader)
+        let model = AppModel(historyStore: HistoryStore(directory: directory),
+                             transcriptionService: service,
+                             modelManager: manager)
+        model.uiLanguage = "ru"
+        model.pairedMac = nil
+        model.stagePendingRecording(url: fileURL, language: "ru")
+        await model.transcribePending()
+        XCTAssertEqual(model.phase, .needsModel)
+
+        let downloadTask = Task { await model.downloadModelAndTranscribe() }
+        await fulfillment(of: [started], timeout: 2)
+        model.unpair()
+        await downloadTask.value
+
+        XCTAssertEqual(model.phase, .idle)
+        XCTAssertNil(model.lastError)
+        XCTAssertNil(model.pendingRecordingURL)
+        XCTAssertFalse(model.isProcessing)
+        XCTAssertEqual(manager.state, .failed)
+    }
+
     // MARK: - Cancellation
 
     @MainActor
@@ -159,12 +410,14 @@ final class AppModelRoutingTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: fileURL) }
 
         let started = expectation(description: "engine started")
-        let engine = FakeTranscriptionEngine { _, _ in
+        let engine = FakeEngine(displayName: "Test Mac", isReady: true) { _, _ in
             started.fulfill()
             try await Task.sleep(nanoseconds: 10_000_000_000)
             return "late result"
         }
-        let service = TranscriptionService(engineFactory: { _ in engine })
+        let service = TranscriptionService(engineFactory: { _ in engine },
+                                           localEngine: FakeEngine(isReady: false) { _, _ in "" },
+                                           macProbe: { _ in .reachable(busy: false) })
         let model = AppModel(historyStore: HistoryStore(directory: directory),
                              transcriptionService: service)
         model.uiLanguage = "ru"
@@ -196,11 +449,13 @@ final class AppModelRoutingTests: XCTestCase {
 
         let mac = self.mac
         var modelBox: AppModel?
-        let engine = FakeTranscriptionEngine { _, _ in
+        let engine = FakeEngine(displayName: "Test Mac", isReady: true) { _, _ in
             modelBox?.cancelTranscription()
             return "late result"
         }
-        let service = TranscriptionService(engineFactory: { _ in engine })
+        let service = TranscriptionService(engineFactory: { _ in engine },
+                                           localEngine: FakeEngine(isReady: false) { _, _ in "" },
+                                           macProbe: { _ in .reachable(busy: false) })
         let model = AppModel(historyStore: HistoryStore(directory: directory),
                              transcriptionService: service)
         modelBox = model
@@ -228,12 +483,14 @@ final class AppModelRoutingTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: fileURL) }
 
         let started = expectation(description: "engine started")
-        let engine = FakeTranscriptionEngine { _, _ in
+        let engine = FakeEngine(displayName: "Test Mac", isReady: true) { _, _ in
             started.fulfill()
             try await Task.sleep(nanoseconds: 10_000_000_000)
             return "late result"
         }
-        let service = TranscriptionService(engineFactory: { _ in engine })
+        let service = TranscriptionService(engineFactory: { _ in engine },
+                                           localEngine: FakeEngine(isReady: false) { _, _ in "" },
+                                           macProbe: { _ in .reachable(busy: false) })
         let model = AppModel(historyStore: HistoryStore(directory: directory),
                              transcriptionService: service)
         model.uiLanguage = "ru"
@@ -264,12 +521,14 @@ final class AppModelRoutingTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: fileURL) }
 
         let started = expectation(description: "engine started")
-        let engine = FakeTranscriptionEngine { _, _ in
+        let engine = FakeEngine(displayName: "Test Mac", isReady: true) { _, _ in
             started.fulfill()
             try await Task.sleep(nanoseconds: 10_000_000_000)
             return "late result"
         }
-        let service = TranscriptionService(engineFactory: { _ in engine })
+        let service = TranscriptionService(engineFactory: { _ in engine },
+                                           localEngine: FakeEngine(isReady: false) { _, _ in "" },
+                                           macProbe: { _ in .reachable(busy: false) })
         let model = AppModel(historyStore: HistoryStore(directory: directory),
                              transcriptionService: service)
         model.uiLanguage = "ru"
@@ -305,3 +564,5 @@ private func makeTempAudioFile() throws -> URL {
     try Data("fake-audio".utf8).write(to: url)
     return url
 }
+
+private struct FakeDownloadFailure: Error {}

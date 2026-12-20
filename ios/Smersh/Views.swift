@@ -24,16 +24,16 @@ extension View {
 
 struct RootView: View {
     @ObservedObject var model: AppModel
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
-        Group {
-            if model.pairedMac == nil {
-                PairingScreen(model: model)
-            } else {
-                MainTabs(model: model)
+        // Mac pairing is optional; unpaired devices transcribe locally on the iPhone.
+        MainTabs(model: model)
+            .onChange(of: scenePhase) { _, newPhase in
+                if newPhase == .active {
+                    model.refreshModelState()
+                }
             }
-        }
-        .animation(.default, value: model.pairedMac == nil)
     }
 }
 
@@ -65,6 +65,7 @@ struct MainTabs: View {
 
 struct PairingScreen: View {
     @ObservedObject var model: AppModel
+    @Environment(\.dismiss) private var dismiss
     @StateObject private var discovery = MacDiscovery()
     @State private var urlText = ""
     @State private var tokenText = ""
@@ -102,12 +103,26 @@ struct PairingScreen: View {
             .background(Color(.systemGroupedBackground))
             .navigationTitle(model.t("Подключение к Mac"))
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button(model.t("Отмена")) {
+                        dismiss()
+                    }
+                    .accessibilityIdentifier("pairingCancelButton")
+                }
+            }
         }
         .onAppear {
             discovery.start()
         }
         .onDisappear {
             discovery.stop()
+        }
+        .onChange(of: model.pairedMac) { _, newValue in
+            if newValue != nil {
+                discovery.stop()
+                dismiss()
+            }
         }
     }
 
@@ -282,18 +297,23 @@ struct PairingScreen: View {
 struct DictateScreen: View {
     @ObservedObject var model: AppModel
     @ObservedObject private var recorder: AudioRecorder
+    @ObservedObject private var modelManager: ModelManager
 
     init(model: AppModel) {
         self.model = model
         _recorder = ObservedObject(wrappedValue: model.recorder)
+        _modelManager = ObservedObject(wrappedValue: model.modelManager)
     }
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 20) {
-                    macBadge
+                    engineBadge
                     recordArea
+                    if model.phase == .needsModel {
+                        needsModelCard
+                    }
                     if let error = model.lastError {
                         errorCard(error)
                     }
@@ -342,23 +362,21 @@ struct DictateScreen: View {
         }
     }
 
-    private var macBadge: some View {
+    private var engineBadge: some View {
         HStack(spacing: 10) {
-            Image(systemName: "desktopcomputer")
+            Image(systemName: model.pairedMac == nil ? "iphone" : "desktopcomputer")
                 .foregroundStyle(Theme.accent)
             VStack(alignment: .leading, spacing: 1) {
-                Text(model.pairedMac?.name ?? "Mac")
+                Text(model.pairedMac?.name ?? model.t("Этот iPhone"))
                     .font(.subheadline.weight(.semibold))
-                Text("Wi-Fi")
+                Text(model.pairedMac == nil ? model.t("Распознавание на устройстве") : "Wi-Fi")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
             Spacer()
-            Circle()
-                .fill(Color.green)
-                .frame(width: 8, height: 8)
         }
         .cardStyle(padding: 14)
+        .accessibilityIdentifier("engineBadge")
     }
 
     private var recordArea: some View {
@@ -398,7 +416,7 @@ struct DictateScreen: View {
                     }
                 }
                 .buttonStyle(PressScaleButtonStyle())
-                .disabled(model.phase == .processing)
+                .disabled(model.phase == .processing || modelManager.isDownloading)
                 .accessibilityLabel(model.t(model.phase == .recording ? "Остановить запись" : "Начать запись"))
                 .accessibilityIdentifier("recordButton")
             }
@@ -448,7 +466,7 @@ struct DictateScreen: View {
                 .font(.subheadline.weight(.medium))
                 .foregroundStyle(Theme.recording)
         case .processing:
-            Text(model.t("Распознаю на Mac…"))
+            Text(model.t("Распознаю…"))
                 .font(.subheadline.weight(.medium))
                 .foregroundStyle(.secondary)
         case .done:
@@ -459,7 +477,51 @@ struct DictateScreen: View {
             Label(model.t("Ошибка"), systemImage: "exclamationmark.triangle.fill")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.red)
+        case .needsModel:
+            Label(model.t("Нужна модель распознавания"), systemImage: "arrow.down.circle.fill")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Theme.accent)
         }
+    }
+
+    private var needsModelCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "arrow.down.circle.fill")
+                    .foregroundStyle(Theme.accent)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(model.t("Модель распознавания не загружена"))
+                        .font(.subheadline.weight(.semibold))
+                        .accessibilityIdentifier("needsModelTitle")
+                    Text(model.t("Запись сохранена. Скачайте модель, чтобы распознать её на этом iPhone."))
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("needsModelMessage")
+                }
+                Spacer()
+            }
+            if modelManager.state == .downloading {
+                ProgressView(value: modelManager.progress)
+                    .accessibilityIdentifier("modelDownloadProgress")
+                Text(String(format: "%.0f%%", modelManager.progress * 100))
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            } else {
+                HStack(spacing: 10) {
+                    Button(model.t("Загрузить модель")) {
+                        Task { await model.downloadModelAndTranscribe() }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier("downloadModelButton")
+                    Button(model.t("Очистить")) {
+                        model.resetTranscript()
+                    }
+                    .buttonStyle(.bordered)
+                    .accessibilityIdentifier("clearNeedsModelButton")
+                }
+            }
+        }
+        .cardStyle()
     }
 
     private func errorCard(_ message: String) -> some View {
@@ -546,7 +608,7 @@ struct DictateScreen: View {
             Text(model.t("Текст автоматически копируется в буфер обмена после распознавания."))
                 .font(.footnote)
                 .foregroundStyle(.secondary)
-            Text(model.t("Нажмите кнопку, чтобы записать речь. Аудио отправляется только на ваш Mac в той же Wi-Fi сети."))
+            Text(model.t("Аудио распознаётся на этом iPhone (или на вашем Mac в Wi-Fi), в облако ничего не отправляется."))
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         }
@@ -701,6 +763,7 @@ struct SettingsScreen: View {
     @Environment(\.dismiss) private var dismiss
     @State private var confirmUnpair = false
     @State private var confirmClearHistory = false
+    @State private var showPairing = false
 
     var body: some View {
         NavigationStack {
@@ -738,6 +801,18 @@ struct SettingsScreen: View {
                         }
                         .accessibilityIdentifier("unpairButton")
                     }
+                } else {
+                    Section(model.t("Mac")) {
+                        Button {
+                            showPairing = true
+                        } label: {
+                            Label(model.t("Подключить Mac"), systemImage: "desktopcomputer")
+                        }
+                        .accessibilityIdentifier("connectMacButton")
+                        Text(model.t("Без Mac распознавание идёт на этом iPhone."))
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
                 }
 
                 Section(model.t("Язык")) {
@@ -746,16 +821,19 @@ struct SettingsScreen: View {
                         Text("English").tag("en")
                         Text(model.t("Определять автоматически")).tag("auto")
                     }
+                    .accessibilityIdentifier("transcriptionLanguagePicker")
                     Picker(model.t("Язык интерфейса"), selection: $model.uiLanguage) {
                         Text(model.t("Системный")).tag("system")
                         Text(model.t("Русский")).tag("ru")
                         Text("English").tag("en")
                     }
+                    .accessibilityIdentifier("uiLanguagePicker")
                 }
 
                 Section(model.t("История")) {
                     Text(String(format: model.t("Записей: %d"), model.history.count))
                         .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("historyCountText")
                     Text(model.t("Хранятся последние 100 расшифровок."))
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -768,7 +846,7 @@ struct SettingsScreen: View {
 
                 Section(model.t("О приложении")) {
                     LabeledContent(model.t("Версия"), value: model.appVersion)
-                    Text(model.t("Аудио отправляется только на ваш Mac в той же Wi-Fi сети. Облако не используется."))
+                    Text(model.t("Аудио распознаётся на этом iPhone, а при доступном Mac — на нём по Wi-Fi. Облако не используется."))
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                     Text(model.t("Чтобы вставить текст в другое приложение, скопируйте его и вставьте вручную."))
@@ -802,6 +880,9 @@ struct SettingsScreen: View {
                 Button(model.t("Отмена"), role: .cancel) {}
             } message: {
                 Text(model.t("Это действие нельзя отменить."))
+            }
+            .sheet(isPresented: $showPairing) {
+                PairingScreen(model: model)
             }
         }
     }

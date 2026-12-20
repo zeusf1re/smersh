@@ -32,9 +32,9 @@
 		<string>_smersh._tcp</string>
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Smersh finds and connects to your Mac on the same Wi-Fi network to transcribe speech.</string>
+	<string>Smersh can connect to your Mac on the same Wi-Fi network for optional transcription.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Smersh records your voice to transcribe it locally on your Mac over Wi-Fi. Audio is never sent to the cloud.</string>
+	<string>Smersh records your voice to transcribe it on this iPhone. Audio is never sent to the cloud.</string>
 	<key>UILaunchScreen</key>
 	<dict/>
 	<key>UIRequiresFullScreen</key>

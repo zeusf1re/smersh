@@ -1,3 +1,3 @@
 "CFBundleDisplayName" = "Smersh";
-"NSLocalNetworkUsageDescription" = "Smersh finds and connects to your Mac on the same Wi-Fi network to transcribe speech.";
-"NSMicrophoneUsageDescription" = "Smersh records your voice to transcribe it locally on your Mac over Wi-Fi. Audio is never sent to the cloud.";
+"NSLocalNetworkUsageDescription" = "Smersh can connect to your Mac on the same Wi-Fi network for optional transcription.";
+"NSMicrophoneUsageDescription" = "Smersh records your voice to transcribe it on this iPhone. Audio is never sent to the cloud.";

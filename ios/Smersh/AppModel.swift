@@ -8,12 +8,16 @@ enum AppPhase: Equatable {
     case processing
     case done
     case error
+    /// Local transcription was chosen but the model is not downloaded yet.
+    /// `pendingRecordingURL` is preserved until the model is available.
+    case needsModel
 }
 
 @MainActor
 final class AppModel: ObservableObject {
     let recorder = AudioRecorder()
     let historyStore: HistoryStore
+    let modelManager: ModelManager
 
     @Published var pairedMac: PairedMac?
     @Published var phase: AppPhase = .idle
@@ -36,6 +40,7 @@ final class AppModel: ObservableObject {
     @Published var uiLanguage: String {
         didSet {
             UserDefaults.standard.set(uiLanguage, forKey: "uiLanguage")
+            modelManager.languageSetting = uiLanguage
         }
     }
 
@@ -48,20 +53,43 @@ final class AppModel: ObservableObject {
     private var transcriptionTask: Task<Void, Never>?
 
     init(historyStore: HistoryStore = HistoryStore(),
-         transcriptionService: TranscriptionService = TranscriptionService()) {
+         transcriptionService: TranscriptionService? = nil,
+         modelManager: ModelManager? = nil,
+         launchArguments: [String] = ProcessInfo.processInfo.arguments) {
         self.historyStore = historyStore
-        self.transcriptionService = transcriptionService
+        if let transcriptionService {
+            self.transcriptionService = transcriptionService
+        } else {
+#if DEBUG
+            if launchArguments.contains("-uiTestUseFakeLocalEngine") {
+                // UI-test only: deterministic offline local engine (no WhisperKit,
+                // no model download, no Mac probe/network).
+                self.transcriptionService = TranscriptionService(
+                    localEngine: FakeLocalEngine(),
+                    macProbe: { _ in .unreachable }
+                )
+            } else {
+                self.transcriptionService = TranscriptionService()
+            }
+#else
+            self.transcriptionService = TranscriptionService()
+#endif
+        }
+        let resolvedModelManager = modelManager ?? ModelManager()
+        self.modelManager = resolvedModelManager
         let defaults = UserDefaults.standard
-        if ProcessInfo.processInfo.arguments.contains("-uiTestReset") {
+        if launchArguments.contains("-uiTestReset") {
             KeychainStore.deleteToken()
             defaults.removeObject(forKey: "pairedName")
             defaults.removeObject(forKey: "pairedURL")
             defaults.removeObject(forKey: "transcriptionLanguage")
             defaults.removeObject(forKey: "uiLanguage")
+            defaults.removeObject(forKey: ModelPresetStore.defaultsKey)
             try? FileManager.default.removeItem(at: historyStore.fileURL)
         }
         transcriptionLanguage = defaults.string(forKey: "transcriptionLanguage") ?? "ru"
         uiLanguage = defaults.string(forKey: "uiLanguage") ?? "system"
+        resolvedModelManager.languageSetting = uiLanguage
         if let urlString = defaults.string(forKey: "pairedURL"),
            let url = MacLinkClient.normalizeBaseURL(urlString),
            let token = KeychainStore.readToken(), !token.isEmpty {
@@ -75,7 +103,7 @@ final class AppModel: ObservableObject {
         Localizer.t(russian, uiLanguage)
     }
 
-    // MARK: - Pairing
+    // MARK: - Pairing (optional; unpaired means local iPhone mode)
 
     func pair(urlString: String, token: String, name: String) async {
         guard let baseURL = MacLinkClient.normalizeBaseURL(urlString) else {
@@ -162,11 +190,6 @@ final class AppModel: ObservableObject {
     }
 
     private func beginRecording() async {
-        guard pairedMac != nil else {
-            lastError = t("Сначала подключите Mac.")
-            phase = .error
-            return
-        }
         if let pendingRecordingURL {
             try? FileManager.default.removeItem(at: pendingRecordingURL)
             self.pendingRecordingURL = nil
@@ -237,24 +260,31 @@ final class AppModel: ObservableObject {
         lastError = nil
         let language = pendingLanguage
         let pairedMac = self.pairedMac
-        let macName = pairedMac?.name ?? "Mac"
         let service = transcriptionService
         let task = Task { @MainActor [weak self] in
             guard let self else { return }
             do {
-                let text = try await service.transcribe(fileURL: url,
-                                                        language: language,
-                                                        pairedMac: pairedMac)
+                let output = try await service.transcribe(fileURL: url,
+                                                         language: language,
+                                                         pairedMac: pairedMac)
                 if Task.isCancelled {
                     self.handleCancelledTranscription(for: url)
                     return
                 }
                 try? FileManager.default.removeItem(at: url)
                 self.pendingRecordingURL = nil
-                self.transcript = text
-                self.addHistory(text: text, language: language, macName: macName)
+                self.transcript = output.text
+                self.addHistory(text: output.text, language: language, macName: output.engineName)
                 self.phase = .done
                 self.copyTranscript(automatic: true)
+            } catch TranscriptionServiceError.needsModel {
+                if Task.isCancelled {
+                    self.handleCancelledTranscription(for: url)
+                } else {
+                    // Keep the recording so it can be transcribed after download.
+                    self.phase = .needsModel
+                    self.lastError = nil
+                }
             } catch {
                 if Task.isCancelled {
                     self.handleCancelledTranscription(for: url)
@@ -287,7 +317,45 @@ final class AppModel: ObservableObject {
         if let serviceError = error as? TranscriptionServiceError {
             return serviceError.message(setting: uiLanguage)
         }
+        if let localError = error as? LocalWhisperError {
+            switch localError {
+            case .emptyTranscription:
+                return t("Не удалось распознать речь.")
+            case .modelUnavailable:
+                return t("Модель распознавания недоступна. Загрузите её заново.")
+            }
+        }
+        if error is CancellationError {
+            return t("Распознавание отменено.")
+        }
         return MacLinkClient.message(for: error, setting: uiLanguage)
+    }
+
+    // MARK: - Missing local model
+
+    /// Re-syncs model download state with disk (e.g. on returning to the app).
+    func refreshModelState() {
+        modelManager.refreshState()
+    }
+
+    /// Downloads the current preset model, then transcribes the preserved
+    /// recording. Keeps `pendingRecordingURL` if the download does not finish.
+    @MainActor
+    func downloadModelAndTranscribe() async {
+        guard let pendingURL = pendingRecordingURL, !isProcessing,
+              !modelManager.isDownloading else { return }
+        await modelManager.download(modelManager.preset)
+        // `unpair()`/`resetTranscript()` clear the pending recording while the
+        // download is in flight; do not resurrect a stale error or phase.
+        guard pendingRecordingURL == pendingURL else { return }
+        if modelManager.state == .ready {
+            await transcribePending()
+        } else if let message = modelManager.errorMessage {
+            lastError = message
+            phase = .error
+        } else if phase != .needsModel {
+            phase = .needsModel
+        }
     }
 
     func resetTranscript() {

@@ -51,9 +51,8 @@ enum Localizer {
         "Настройки": "Settings",
         "Нажмите, чтобы начать запись": "Tap to start recording",
         "Идёт запись… Нажмите, чтобы остановить": "Recording… Tap to stop",
-        "Распознаю на Mac…": "Transcribing on Mac…",
+        "Распознаю…": "Transcribing…",
         "Ошибка": "Error",
-        "Сначала подключите Mac.": "Connect your Mac first.",
         "Нет доступа к микрофону. Разрешите его в настройках iPhone.":
             "Microphone access is off. Allow it in iPhone Settings.",
         "Не удалось начать запись.": "Could not start recording.",
@@ -72,11 +71,42 @@ enum Localizer {
         "Русский": "Russian",
         "Определять автоматически": "Detect automatically",
         "Язык: %@": "Language: %@",
-        "Нажмите кнопку, чтобы записать речь. Аудио отправляется только на ваш Mac в той же Wi-Fi сети.":
-            "Tap the button to record speech. Audio is sent only to your Mac on the same Wi-Fi network.",
+        "Этот iPhone": "This iPhone",
+        "Распознавание на устройстве": "On-device transcription",
+        "Нужна модель распознавания": "Recognition model needed",
+        "Модель распознавания не загружена": "Recognition model is not downloaded",
+        "Запись сохранена. Скачайте модель, чтобы распознать её на этом iPhone.":
+            "Your recording is saved. Download the model to transcribe it on this iPhone.",
+        "Модель не загружена": "Model not downloaded",
+        "Для распознавания на iPhone нужно скачать модель. Скачать сейчас?":
+            "Download the model to transcribe on this iPhone. Download now?",
+        "Загрузить модель": "Download model",
+        "Аудио распознаётся на этом iPhone (или на вашем Mac в Wi-Fi), в облако ничего не отправляется.":
+            "Audio is transcribed on this iPhone (or on your Mac over Wi-Fi); nothing is sent to the cloud.",
+        "Аудио распознаётся на этом iPhone, а при доступном Mac — на нём по Wi-Fi. Облако не используется.":
+            "Audio is transcribed on this iPhone, or on your Mac over Wi-Fi when available. No cloud is used.",
+        "Подключить Mac": "Connect Mac",
+        "Без Mac распознавание идёт на этом iPhone.":
+            "Without a Mac, transcription runs on this iPhone.",
+        "Модель распознавания не загружена.": "Recognition model is not downloaded.",
+        "Не удалось распознать речь.": "Could not recognize speech.",
+        "Модель распознавания недоступна. Загрузите её заново.":
+            "The recognition model is unavailable. Download it again.",
+        "Распознавание отменено.": "Transcription cancelled.",
+
+        // Model download
+        "Не удалось подготовить хранилище для модели.": "Could not prepare storage for the model.",
+        "Не удалось проверить свободное место на устройстве.": "Could not check free space on the device.",
+        "Недостаточно свободного места для загрузки модели: нужно ~%lld МБ, доступно ~%lld МБ.":
+            "Not enough free space to download the model: need ~%lld MB, available ~%lld MB.",
+        "Загрузка модели не завершилась. Попробуйте ещё раз.":
+            "The model download did not complete. Try again.",
+        "Не удалось загрузить модель. Проверьте подключение к интернету и свободное место.":
+            "Could not download the model. Check your internet connection and free space.",
 
         // History
         "История пуста": "History is empty",
+        "Ничего не найдено": "Nothing found",
         "Распознайте первую фразу — она появится здесь.":
             "Transcribe your first phrase and it will appear here.",
         "Поиск": "Search",
@@ -102,8 +132,6 @@ enum Localizer {
         "Хранятся последние 100 расшифровок.": "The last 100 transcripts are kept.",
         "О приложении": "About",
         "Версия": "Version",
-        "Аудио отправляется только на ваш Mac в той же Wi-Fi сети. Облако не используется.":
-            "Audio is sent only to your Mac on the same Wi-Fi network. No cloud is used.",
         "Чтобы вставить текст в другое приложение, скопируйте его и вставьте вручную.":
             "To insert text into another app, copy it and paste it manually.",
     ]

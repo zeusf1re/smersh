@@ -6,44 +6,468 @@ final class TranscriptionServiceTests: XCTestCase {
                                 baseURL: URL(string: "http://192.168.1.10:8787")!,
                                 token: "secret-token")
 
-    func testSelectEnginePairedAlwaysChoosesMac() {
-        XCTAssertEqual(TranscriptionService.selectEngine(pairedMac: mac, localReady: false),
+    override func tearDown() {
+        MockURLProtocol.requestHandler = nil
+        HangingURLProtocol.onStart = nil
+        super.tearDown()
+    }
+
+    // MARK: - Engine selection table
+
+    func testSelectEnginePairedReachableIdleChoosesMac() {
+        XCTAssertEqual(TranscriptionService.selectEngine(pairedMac: mac,
+                                                         probeResult: .reachable(busy: false),
+                                                         localReady: false),
                        .mac(mac))
-        XCTAssertEqual(TranscriptionService.selectEngine(pairedMac: mac, localReady: true),
+        XCTAssertEqual(TranscriptionService.selectEngine(pairedMac: mac,
+                                                         probeResult: .reachable(busy: false),
+                                                         localReady: true),
                        .mac(mac))
     }
 
-    func testSelectEngineUnpairedWithoutLocalEngineReturnsNoEngine() {
-        XCTAssertEqual(TranscriptionService.selectEngine(pairedMac: nil, localReady: false),
-                       .noEngine)
-    }
-
-    func testSelectEngineUnpairedWithLocalEngineReturnsLocal() {
-        XCTAssertEqual(TranscriptionService.selectEngine(pairedMac: nil, localReady: true),
+    func testSelectEnginePairedReachableBusyPrefersMacUnlessLocalReady() {
+        XCTAssertEqual(TranscriptionService.selectEngine(pairedMac: mac,
+                                                         probeResult: .reachable(busy: true),
+                                                         localReady: false),
+                       .mac(mac))
+        XCTAssertEqual(TranscriptionService.selectEngine(pairedMac: mac,
+                                                         probeResult: .reachable(busy: true),
+                                                         localReady: true),
                        .local)
     }
 
-    func testServiceUnpairedReturnsExistingNotPairedError() async throws {
-        let service = TranscriptionService()
+    func testSelectEnginePairedUnreachableFallsBackToLocalOrNeedsModel() {
+        XCTAssertEqual(TranscriptionService.selectEngine(pairedMac: mac,
+                                                         probeResult: .unreachable,
+                                                         localReady: true),
+                       .local)
+        XCTAssertEqual(TranscriptionService.selectEngine(pairedMac: mac,
+                                                         probeResult: .unreachable,
+                                                         localReady: false),
+                       .needsModel)
+    }
+
+    func testSelectEngineUnpairedIgnoresProbeResult() {
+        XCTAssertEqual(TranscriptionService.selectEngine(pairedMac: nil,
+                                                         probeResult: .reachable(busy: false),
+                                                         localReady: true),
+                       .local)
+        XCTAssertEqual(TranscriptionService.selectEngine(pairedMac: nil,
+                                                         probeResult: .reachable(busy: true),
+                                                         localReady: false),
+                       .needsModel)
+        XCTAssertEqual(TranscriptionService.selectEngine(pairedMac: nil,
+                                                         probeResult: .unreachable,
+                                                         localReady: true),
+                       .local)
+        XCTAssertEqual(TranscriptionService.selectEngine(pairedMac: nil,
+                                                         probeResult: .unreachable,
+                                                         localReady: false),
+                       .needsModel)
+    }
+
+    // MARK: - Service execution
+
+    func testServiceUnpairedWithoutModelThrowsNeedsModel() async throws {
         let fileURL = try makeTempAudioFile()
         defer { try? FileManager.default.removeItem(at: fileURL) }
+        let local = FakeEngine(isReady: false) { _, _ in
+            XCTFail("Local engine must not run without a model")
+            return ""
+        }
+        let service = TranscriptionService(engineFactory: { _ in
+            XCTFail("Mac engine factory must not be called when unpaired")
+            return local
+        }, localEngine: local, macProbe: { _ in
+            XCTFail("Probe must not run when unpaired")
+            return .unreachable
+        })
+
         do {
             _ = try await service.transcribe(fileURL: fileURL, language: "ru", pairedMac: nil)
-            XCTFail("Expected not paired error")
+            XCTFail("Expected needsModel error")
         } catch let error as TranscriptionServiceError {
-            XCTAssertEqual(error, .notPaired)
-            XCTAssertEqual(error.message(setting: "ru"), "Сначала подключите Mac.")
-            XCTAssertEqual(error.message(setting: "en"), "Connect your Mac first.")
-        } catch {
-            XCTFail("Unexpected error: \(error)")
+            XCTAssertEqual(error, .needsModel)
+            XCTAssertEqual(error.message(setting: "ru"), "Модель распознавания не загружена.")
+            XCTAssertEqual(error.message(setting: "en"), "Recognition model is not downloaded.")
         }
+        XCTAssertEqual(local.transcribeCallCount, 0)
+    }
+
+    func testServiceUnpairedUsesLocalEngineWhenReady() async throws {
+        let fileURL = try makeTempAudioFile()
+        defer { try? FileManager.default.removeItem(at: fileURL) }
+        let local = FakeEngine(displayName: "iPhone", isReady: true) { _, _ in " Привет " }
+        let service = TranscriptionService(engineFactory: { _ in
+            XCTFail("Mac engine factory must not be called when unpaired")
+            return local
+        }, localEngine: local, macProbe: { _ in
+            XCTFail("Probe must not run when unpaired")
+            return .unreachable
+        })
+
+        let output = try await service.transcribe(fileURL: fileURL, language: "ru", pairedMac: nil)
+        XCTAssertEqual(output.text, " Привет ")
+        XCTAssertEqual(output.engineName, "iPhone")
+        XCTAssertEqual(local.transcribeCallCount, 1)
+        XCTAssertEqual(local.receivedFileURL, fileURL)
+        XCTAssertEqual(local.receivedLanguage, "ru")
+    }
+
+    func testServicePairedReachableIdleUsesMacEvenWhenLocalReady() async throws {
+        let fileURL = try makeTempAudioFile()
+        defer { try? FileManager.default.removeItem(at: fileURL) }
+        let macEngine = FakeEngine(displayName: "Test Mac", isReady: true) { _, _ in "Mac text" }
+        let local = FakeEngine(displayName: "iPhone", isReady: true) { _, _ in
+            XCTFail("Local engine must not run when Mac is reachable and idle")
+            return ""
+        }
+        var factoryMac: PairedMac?
+        let service = TranscriptionService(engineFactory: { mac in
+            factoryMac = mac
+            return macEngine
+        }, localEngine: local, macProbe: { _ in .reachable(busy: false) })
+
+        let output = try await service.transcribe(fileURL: fileURL, language: "en", pairedMac: mac)
+        XCTAssertEqual(factoryMac, mac)
+        XCTAssertEqual(output.text, "Mac text")
+        XCTAssertEqual(output.engineName, "Test Mac")
+        XCTAssertEqual(macEngine.transcribeCallCount, 1)
+        XCTAssertEqual(local.transcribeCallCount, 0)
+    }
+
+    func testServicePairedReachableBusyUsesLocalWhenLocalReady() async throws {
+        let fileURL = try makeTempAudioFile()
+        defer { try? FileManager.default.removeItem(at: fileURL) }
+        let macEngine = FakeEngine(displayName: "Test Mac", isReady: true) { _, _ in
+            XCTFail("Mac engine must not run when Mac is busy and local model is ready")
+            return ""
+        }
+        let local = FakeEngine(displayName: "iPhone", isReady: true) { _, _ in "Local text" }
+        var factoryCalls = 0
+        let service = TranscriptionService(engineFactory: { _ in
+            factoryCalls += 1
+            return macEngine
+        }, localEngine: local, macProbe: { _ in .reachable(busy: true) })
+
+        let output = try await service.transcribe(fileURL: fileURL, language: "ru", pairedMac: mac)
+        XCTAssertEqual(factoryCalls, 0)
+        XCTAssertEqual(output.text, "Local text")
+        XCTAssertEqual(output.engineName, "iPhone")
+        XCTAssertEqual(local.transcribeCallCount, 1)
+        XCTAssertEqual(macEngine.transcribeCallCount, 0)
+    }
+
+    func testServicePairedReachableBusyUsesMacWhenLocalNotReady() async throws {
+        let fileURL = try makeTempAudioFile()
+        defer { try? FileManager.default.removeItem(at: fileURL) }
+        let macEngine = FakeEngine(displayName: "Test Mac", isReady: true) { _, _ in "Mac queued" }
+        let local = FakeEngine(displayName: "iPhone", isReady: false) { _, _ in
+            XCTFail("Local engine must not run without a model")
+            return ""
+        }
+        let service = TranscriptionService(engineFactory: { _ in macEngine },
+                                           localEngine: local,
+                                           macProbe: { _ in .reachable(busy: true) })
+
+        let output = try await service.transcribe(fileURL: fileURL, language: "ru", pairedMac: mac)
+        XCTAssertEqual(output.text, "Mac queued")
+        XCTAssertEqual(output.engineName, "Test Mac")
+        XCTAssertEqual(macEngine.transcribeCallCount, 1)
+        XCTAssertEqual(local.transcribeCallCount, 0)
+    }
+
+    func testServicePairedUnreachableFallsBackToLocalWhenReady() async throws {
+        let fileURL = try makeTempAudioFile()
+        defer { try? FileManager.default.removeItem(at: fileURL) }
+        let macEngine = FakeEngine(isReady: true) { _, _ in
+            XCTFail("Mac engine must not run when Mac is unreachable")
+            return ""
+        }
+        let local = FakeEngine(displayName: "iPhone", isReady: true) { _, _ in "Local fallback" }
+        let service = TranscriptionService(engineFactory: { _ in macEngine },
+                                           localEngine: local,
+                                           macProbe: { _ in .unreachable })
+
+        let output = try await service.transcribe(fileURL: fileURL, language: "en", pairedMac: mac)
+        XCTAssertEqual(output.text, "Local fallback")
+        XCTAssertEqual(local.transcribeCallCount, 1)
+        XCTAssertEqual(macEngine.transcribeCallCount, 0)
+    }
+
+    func testServicePairedUnreachableWithoutModelThrowsNeedsModel() async throws {
+        let fileURL = try makeTempAudioFile()
+        defer { try? FileManager.default.removeItem(at: fileURL) }
+        let macEngine = FakeEngine(isReady: true) { _, _ in
+            XCTFail("Mac engine must not run when Mac is unreachable")
+            return ""
+        }
+        let local = FakeEngine(displayName: "iPhone", isReady: false) { _, _ in
+            XCTFail("Local engine must not run without a model")
+            return ""
+        }
+        let service = TranscriptionService(engineFactory: { _ in macEngine },
+                                           localEngine: local,
+                                           macProbe: { _ in .unreachable })
+
+        do {
+            _ = try await service.transcribe(fileURL: fileURL, language: "ru", pairedMac: mac)
+            XCTFail("Expected needsModel error")
+        } catch let error as TranscriptionServiceError {
+            XCTAssertEqual(error, .needsModel)
+        }
+        XCTAssertEqual(macEngine.transcribeCallCount, 0)
+        XCTAssertEqual(local.transcribeCallCount, 0)
+    }
+
+    func testServiceUnauthorizedProbeFallsBackToLocal() async throws {
+        let fileURL = try makeTempAudioFile()
+        defer { try? FileManager.default.removeItem(at: fileURL) }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [MockURLProtocol.self]
+        let session = URLSession(configuration: configuration)
+        MockURLProtocol.requestHandler = { request in
+            let data = #"{"ok":false,"error":"unauthorized"}"#.data(using: .utf8)!
+            return (HTTPURLResponse(url: request.url!, statusCode: 401, httpVersion: "HTTP/1.1",
+                                    headerFields: nil)!, data)
+        }
+        let local = FakeEngine(displayName: "iPhone", isReady: true) { _, _ in "Local after 401" }
+        let probeSession = session
+        var factoryCalls = 0
+        let service = TranscriptionService(engineFactory: { _ in
+            factoryCalls += 1
+            return local
+        }, localEngine: local, macProbe: { mac in
+            await TranscriptionService.probeMac(mac, timeout: 3, session: probeSession)
+        })
+
+        let output = try await service.transcribe(fileURL: fileURL, language: "ru", pairedMac: mac)
+        XCTAssertEqual(output.text, "Local after 401")
+        XCTAssertEqual(factoryCalls, 0)
+        XCTAssertEqual(local.transcribeCallCount, 1)
+    }
+
+    // MARK: - Mac transcription failure fallback
+
+    func testServiceMac422FallsBackToLocalWhenLocalReady() async throws {
+        let fileURL = try makeTempAudioFile()
+        defer { try? FileManager.default.removeItem(at: fileURL) }
+        let macEngine = FakeEngine(displayName: "Test Mac", isReady: true) { _, _ in
+            throw MacLinkError.transcriptionFailed("bad audio")
+        }
+        let local = FakeEngine(displayName: "iPhone", isReady: true) { _, _ in "Local result" }
+        let service = TranscriptionService(engineFactory: { _ in macEngine },
+                                           localEngine: local,
+                                           macProbe: { _ in .reachable(busy: false) })
+
+        let output = try await service.transcribe(fileURL: fileURL, language: "ru", pairedMac: mac)
+        XCTAssertEqual(output.text, "Local result")
+        XCTAssertEqual(output.engineName, "iPhone")
+        XCTAssertEqual(macEngine.transcribeCallCount, 1)
+        XCTAssertEqual(local.transcribeCallCount, 1)
+    }
+
+    func testServiceMacEmptyResponseFallsBackToLocalWhenLocalReady() async throws {
+        let fileURL = try makeTempAudioFile()
+        defer { try? FileManager.default.removeItem(at: fileURL) }
+        let macEngine = FakeEngine(displayName: "Test Mac", isReady: true) { _, _ in
+            throw MacLinkError.emptyResponse
+        }
+        let local = FakeEngine(displayName: "iPhone", isReady: true) { _, _ in "Local after empty" }
+        let service = TranscriptionService(engineFactory: { _ in macEngine },
+                                           localEngine: local,
+                                           macProbe: { _ in .reachable(busy: false) })
+
+        let output = try await service.transcribe(fileURL: fileURL, language: "en", pairedMac: mac)
+        XCTAssertEqual(output.text, "Local after empty")
+        XCTAssertEqual(output.engineName, "iPhone")
+        XCTAssertEqual(local.transcribeCallCount, 1)
+    }
+
+    func testServiceMacEmptyResponseWithoutLocalModelSurfacesMacError() async throws {
+        let fileURL = try makeTempAudioFile()
+        defer { try? FileManager.default.removeItem(at: fileURL) }
+        let macEngine = FakeEngine(displayName: "Test Mac", isReady: true) { _, _ in
+            throw MacLinkError.emptyResponse
+        }
+        let local = FakeEngine(displayName: "iPhone", isReady: false) { _, _ in
+            XCTFail("Local engine must not run without a model")
+            return ""
+        }
+        let service = TranscriptionService(engineFactory: { _ in macEngine },
+                                           localEngine: local,
+                                           macProbe: { _ in .reachable(busy: false) })
+
+        do {
+            _ = try await service.transcribe(fileURL: fileURL, language: "ru", pairedMac: mac)
+            XCTFail("Expected Mac empty response error")
+        } catch let error as MacLinkError {
+            XCTAssertEqual(error, .emptyResponse)
+        }
+        XCTAssertEqual(local.transcribeCallCount, 0)
+    }
+
+    func testServiceMacUnauthorizedDoesNotRetryLocally() async throws {
+        let fileURL = try makeTempAudioFile()
+        defer { try? FileManager.default.removeItem(at: fileURL) }
+        let macEngine = FakeEngine(displayName: "Test Mac", isReady: true) { _, _ in
+            throw MacLinkError.unauthorized
+        }
+        let local = FakeEngine(displayName: "iPhone", isReady: true) { _, _ in
+            XCTFail("Local engine must not run after a 401")
+            return ""
+        }
+        let service = TranscriptionService(engineFactory: { _ in macEngine },
+                                           localEngine: local,
+                                           macProbe: { _ in .reachable(busy: false) })
+
+        do {
+            _ = try await service.transcribe(fileURL: fileURL, language: "ru", pairedMac: mac)
+            XCTFail("Expected unauthorized error")
+        } catch let error as MacLinkError {
+            XCTAssertEqual(error, .unauthorized)
+        }
+        XCTAssertEqual(local.transcribeCallCount, 0)
+    }
+
+    func testRecoverableMacFailureClassification() {
+        XCTAssertTrue(TranscriptionService.isRecoverableMacFailure(MacLinkError.emptyResponse))
+        XCTAssertTrue(TranscriptionService.isRecoverableMacFailure(MacLinkError.transcriptionFailed("x")))
+        XCTAssertTrue(TranscriptionService.isRecoverableMacFailure(MacLinkError.connection("offline")))
+        XCTAssertTrue(TranscriptionService.isRecoverableMacFailure(MacLinkError.server(503, "busy")))
+        XCTAssertFalse(TranscriptionService.isRecoverableMacFailure(MacLinkError.server(422, "bad")))
+        XCTAssertFalse(TranscriptionService.isRecoverableMacFailure(MacLinkError.unauthorized))
+        XCTAssertFalse(TranscriptionService.isRecoverableMacFailure(MacLinkError.invalidURL))
+        XCTAssertFalse(TranscriptionService.isRecoverableMacFailure(MacLinkError.invalidResponse))
+        XCTAssertFalse(TranscriptionService.isRecoverableMacFailure(CancellationError()))
     }
 
     func testProbeTimeoutIsInjectable() {
         XCTAssertEqual(TranscriptionService(probeTimeout: 3.5).probeTimeout, 3.5)
         XCTAssertEqual(TranscriptionService().probeTimeout, 4.0)
     }
+
+    // MARK: - Probe
+
+    func testClientProbeUsesBoundedTimeoutOnStatusEndpoint() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [MockURLProtocol.self]
+        let session = URLSession(configuration: configuration)
+        let client = MacLinkClient(baseURL: mac.baseURL, token: mac.token, session: session)
+
+        var captured: URLRequest?
+        MockURLProtocol.requestHandler = { request in
+            captured = request
+            let data = #"{"ok":true,"name":"Test Mac","version":"1.3.0","busy":true}"#.data(using: .utf8)!
+            return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1",
+                                    headerFields: ["Content-Type": "application/json"])!, data)
+        }
+        let status = try await client.probe(timeout: 3)
+        XCTAssertTrue(status.busy)
+        XCTAssertEqual(captured?.url?.path, "/v1/status")
+        XCTAssertEqual(captured?.httpMethod, "GET")
+        XCTAssertEqual(captured?.timeoutInterval ?? 0, 3, accuracy: 0.001)
+        XCTAssertEqual(captured?.value(forHTTPHeaderField: "Authorization"), "Bearer secret-token")
+
+        // Existing status() default timeout must remain 12 s.
+        captured = nil
+        _ = try await client.status()
+        XCTAssertEqual(captured?.timeoutInterval ?? 0, 12, accuracy: 0.001)
+    }
+
+    func testProbeMacMapsBusyAndUnreachable() async {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [MockURLProtocol.self]
+        let session = URLSession(configuration: configuration)
+
+        MockURLProtocol.requestHandler = { request in
+            let data = #"{"ok":true,"name":"Test Mac","version":"1.3.0","busy":true}"#.data(using: .utf8)!
+            return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1",
+                                    headerFields: nil)!, data)
+        }
+        let busy = await TranscriptionService.probeMac(mac, timeout: 3, session: session)
+        XCTAssertEqual(busy, .reachable(busy: true))
+
+        MockURLProtocol.requestHandler = { request in
+            let data = #"{"ok":true,"name":"Test Mac","version":"1.3.0","busy":false}"#.data(using: .utf8)!
+            return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1",
+                                    headerFields: nil)!, data)
+        }
+        let idle = await TranscriptionService.probeMac(mac, timeout: 3, session: session)
+        XCTAssertEqual(idle, .reachable(busy: false))
+
+        MockURLProtocol.requestHandler = { _ in throw URLError(.timedOut) }
+        let timedOut = await TranscriptionService.probeMac(mac, timeout: 3, session: session)
+        XCTAssertEqual(timedOut, .unreachable)
+
+        MockURLProtocol.requestHandler = { request in
+            let data = #"{"ok":false,"error":"unauthorized"}"#.data(using: .utf8)!
+            return (HTTPURLResponse(url: request.url!, statusCode: 401, httpVersion: "HTTP/1.1",
+                                    headerFields: nil)!, data)
+        }
+        let unauthorized = await TranscriptionService.probeMac(mac, timeout: 3, session: session)
+        XCTAssertEqual(unauthorized, .unreachable)
+    }
 }
+
+// MARK: - Local engine pure helpers and readiness
+
+final class LocalWhisperEngineTests: XCTestCase {
+    func testWhisperLanguageMapping() {
+        XCTAssertEqual(LocalWhisperEngine.whisperLanguage(for: "ru"), "ru")
+        XCTAssertEqual(LocalWhisperEngine.whisperLanguage(for: "en"), "en")
+        XCTAssertEqual(LocalWhisperEngine.whisperLanguage(for: " RU "), "ru")
+        XCTAssertNil(LocalWhisperEngine.whisperLanguage(for: "auto"))
+        XCTAssertNil(LocalWhisperEngine.whisperLanguage(for: ""))
+        XCTAssertNil(LocalWhisperEngine.whisperLanguage(for: "de"))
+
+        XCTAssertTrue(LocalWhisperEngine.shouldDetectLanguage(for: "auto"))
+        XCTAssertTrue(LocalWhisperEngine.shouldDetectLanguage(for: ""))
+        XCTAssertTrue(LocalWhisperEngine.shouldDetectLanguage(for: "de"))
+        XCTAssertFalse(LocalWhisperEngine.shouldDetectLanguage(for: "ru"))
+        XCTAssertFalse(LocalWhisperEngine.shouldDetectLanguage(for: "en"))
+    }
+
+    func testJoinedTextTrimsAndSkipsEmptyChunks() {
+        XCTAssertEqual(LocalWhisperEngine.joinedText(from: ["  Привет ", "", "\nмир  "]), "Привет мир")
+        XCTAssertEqual(LocalWhisperEngine.joinedText(from: ["one"]), "one")
+        XCTAssertEqual(LocalWhisperEngine.joinedText(from: ["  ", "\n"]), "")
+        XCTAssertEqual(LocalWhisperEngine.joinedText(from: []), "")
+    }
+
+    func testLocalEngineReadinessIsOfflinePresenceCheck() throws {
+        let directory = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storage = WhisperModelStorage(baseDirectory: directory.appendingPathComponent("whisper"))
+        let engine = LocalWhisperEngine(storage: storage, presetProvider: { .balanced })
+        XCTAssertFalse(engine.isReady)
+
+        try writeRequiredModelFiles(storage: storage, variant: ModelPreset.balanced.variant)
+        XCTAssertFalse(engine.isReady, "Model without tokenizer must not be ready")
+
+        try writeRequiredTokenizerFiles(storage: storage, repoID: ModelPreset.balanced.tokenizerRepoID)
+        XCTAssertTrue(engine.isReady)
+
+        // A different preset is not ready while only `balanced` is present.
+        let qualityEngine = LocalWhisperEngine(storage: storage, presetProvider: { .quality })
+        XCTAssertFalse(qualityEngine.isReady)
+    }
+
+    func testFakeLocalEngineIsReadyAndReturnsFixedTranscriptOffline() async throws {
+        let engine = FakeLocalEngine()
+        XCTAssertTrue(engine.isReady)
+        XCTAssertEqual(engine.displayName, "iPhone")
+        let fileURL = try makeTempAudioFile()
+        defer { try? FileManager.default.removeItem(at: fileURL) }
+
+        let text = try await engine.transcribe(fileURL: fileURL, language: "ru")
+        XCTAssertEqual(text, FakeLocalEngine.defaultTranscript)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: fileURL.path),
+                      "Fake engine must not modify or upload audio")
+    }
+}
+
+// MARK: - Mac engine
 
 final class TranscriptionEngineTests: XCTestCase {
     override func tearDown() {
@@ -213,10 +637,68 @@ private func makeTempAudioFile() throws -> URL {
     return url
 }
 
+
+
+private func makeTempDirectory() throws -> URL {
+    let url = FileManager.default.temporaryDirectory
+        .appendingPathComponent("smersh-local-engine-tests-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+    return url
+}
+
+private func writeRequiredModelFiles(storage: WhisperModelStorage, variant: String) throws {
+    let fm = FileManager.default
+    let directory = storage.modelDirectory(for: variant)
+    let payload = Data(repeating: 1, count: Int(WhisperModelStorage.minimumModelFileBytes))
+    for relative in WhisperModelStorage.requiredModelFiles {
+        let url = directory.appendingPathComponent(relative)
+        try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try payload.write(to: url)
+    }
+}
+
+private func writeRequiredTokenizerFiles(storage: WhisperModelStorage, repoID: String) throws {
+    let fm = FileManager.default
+    var directory = storage.baseDirectory.appendingPathComponent("models", isDirectory: true)
+    for component in repoID.split(separator: "/") {
+        directory.appendPathComponent(String(component), isDirectory: true)
+    }
+    for name in WhisperModelStorage.requiredTokenizerFiles {
+        try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Data("{}".utf8).write(to: directory.appendingPathComponent(name))
+    }
+}
+
 private func makeMockClient() -> MacLinkClient {
     let configuration = URLSessionConfiguration.ephemeral
     configuration.protocolClasses = [MockURLProtocol.self]
     let session = URLSession(configuration: configuration)
     return MacLinkClient(baseURL: URL(string: "http://192.168.1.10:8787")!,
                          token: "secret-token", session: session)
+}
+
+// MARK: - Test helpers shared in the unit-test target
+
+final class FakeEngine: TranscriptionEngine {
+    let displayName: String
+    var isReady: Bool
+    private(set) var transcribeCallCount = 0
+    private(set) var receivedFileURL: URL?
+    private(set) var receivedLanguage: String?
+    private let handler: (URL, String) async throws -> String
+
+    init(displayName: String = "Fake Engine",
+         isReady: Bool = true,
+         handler: @escaping (URL, String) async throws -> String) {
+        self.displayName = displayName
+        self.isReady = isReady
+        self.handler = handler
+    }
+
+    func transcribe(fileURL: URL, language: String) async throws -> String {
+        transcribeCallCount += 1
+        receivedFileURL = fileURL
+        receivedLanguage = language
+        return try await handler(fileURL, language)
+    }
 }
