@@ -76,8 +76,9 @@ final class ModelManagerTests: XCTestCase {
         XCTAssertEqual(ModelPresetStore.load(from: defaults), .balanced)
         let message = try XCTUnwrap(manager.errorMessage)
         XCTAssertTrue(message.contains("Недостаточно свободного места"), "Unexpected message: \(message)")
-        XCTAssertTrue(message.contains("\(requiredBefore / 1_000_000)"), "Unexpected message: \(message)")
-        XCTAssertTrue(message.contains("100"), "Unexpected message: \(message)")
+        XCTAssertTrue(message.contains("~4.6 ГБ"), "Unexpected message: \(message)")
+        XCTAssertTrue(message.contains("~100 МБ"), "Unexpected message: \(message)")
+        XCTAssertEqual(requiredBefore, 4_587_000_000)
         XCTAssertFalse(storage.isReady(preset: .balanced))
     }
 
@@ -86,16 +87,28 @@ final class ModelManagerTests: XCTestCase {
         let ru = ModelManager.insufficientSpaceMessage(requiredBytes: 587_000_000,
                                                        availableBytes: 100_000_000,
                                                        setting: "ru")
-        XCTAssertTrue(ru.contains("Недостаточно свободного места"))
-        XCTAssertTrue(ru.contains("587"))
-        XCTAssertTrue(ru.contains("100"))
+        XCTAssertTrue(ru.contains("Недостаточно свободного места"), ru)
+        XCTAssertTrue(ru.contains("~587 МБ"), ru)
+        XCTAssertTrue(ru.contains("~100 МБ"), ru)
 
         let en = ModelManager.insufficientSpaceMessage(requiredBytes: 587_000_000,
                                                        availableBytes: 100_000_000,
                                                        setting: "en")
-        XCTAssertTrue(en.contains("Not enough free space"))
-        XCTAssertTrue(en.contains("587"))
-        XCTAssertTrue(en.contains("100"))
+        XCTAssertTrue(en.contains("Not enough free space"), en)
+        XCTAssertTrue(en.contains("~587 MB"), en)
+        XCTAssertTrue(en.contains("~100 MB"), en)
+
+        let ruGB = ModelManager.insufficientSpaceMessage(requiredBytes: 4_587_000_000,
+                                                         availableBytes: 100_000_000,
+                                                         setting: "ru")
+        XCTAssertTrue(ruGB.contains("нужно ~4.6 ГБ"), ruGB)
+        XCTAssertTrue(ruGB.contains("доступно ~100 МБ"), ruGB)
+
+        let enGB = ModelManager.insufficientSpaceMessage(requiredBytes: 4_587_000_000,
+                                                         availableBytes: 100_000_000,
+                                                         setting: "en")
+        XCTAssertTrue(enGB.contains("need ~4.6 GB"), enGB)
+        XCTAssertTrue(enGB.contains("available ~100 MB"), enGB)
     }
 
     // MARK: - Download state machine
@@ -108,7 +121,7 @@ final class ModelManagerTests: XCTestCase {
         let downloader = FakeModelDownloader(storage: storage, createsFiles: true)
         let manager = ModelManager(storage: storage,
                                    defaults: defaults,
-                                   freeSpaceProvider: FakeFreeSpaceProvider(capacity: 2_000_000_000),
+                                   freeSpaceProvider: FakeFreeSpaceProvider(capacity: 8_000_000_000),
                                    downloader: downloader)
 
         await manager.download(.balanced)
@@ -295,7 +308,7 @@ final class ModelManagerTests: XCTestCase {
         let downloader = FakeModelDownloader(storage: storage, createsFiles: true)
         let manager = ModelManager(storage: storage,
                                    defaults: defaults,
-                                   freeSpaceProvider: FakeFreeSpaceProvider(capacity: 2_000_000_000),
+                                   freeSpaceProvider: FakeFreeSpaceProvider(capacity: 8_000_000_000),
                                    downloader: downloader)
 
         await manager.download(.balanced)
@@ -379,7 +392,7 @@ final class ModelManagerTests: XCTestCase {
         let storage = WhisperModelStorage(baseDirectory: directory.appendingPathComponent("whisper"))
         let manager = ModelManager(storage: storage,
                                    defaults: defaults,
-                                   freeSpaceProvider: FakeFreeSpaceProvider(capacity: 2_000_000_000),
+                                   freeSpaceProvider: FakeFreeSpaceProvider(capacity: 8_000_000_000),
                                    downloader: FakeModelDownloader(storage: storage, createsFiles: false))
         XCTAssertEqual(manager.preset, .balanced)
         XCTAssertEqual(manager.state, .notDownloaded)
@@ -413,7 +426,7 @@ final class ModelManagerTests: XCTestCase {
                                              onModelStart: { started.fulfill() })
         let manager = ModelManager(storage: storage,
                                    defaults: defaults,
-                                   freeSpaceProvider: FakeFreeSpaceProvider(capacity: 2_000_000_000),
+                                   freeSpaceProvider: FakeFreeSpaceProvider(capacity: 8_000_000_000),
                                    downloader: downloader)
 
         let task = Task { await manager.download(.fast) }
@@ -457,7 +470,7 @@ final class ModelManagerTests: XCTestCase {
         // Downloader failure must not change or persist the preset either.
         let failing = ModelManager(storage: storage,
                                    defaults: defaults,
-                                   freeSpaceProvider: FakeFreeSpaceProvider(capacity: 2_000_000_000),
+                                   freeSpaceProvider: FakeFreeSpaceProvider(capacity: 8_000_000_000),
                                    downloader: FakeModelDownloader(storage: storage,
                                                                    createsFiles: false,
                                                                    modelError: ModelDownloadFailure()))
@@ -470,7 +483,7 @@ final class ModelManagerTests: XCTestCase {
         let downloader = FakeModelDownloader(storage: storage, createsFiles: true)
         let succeeding = ModelManager(storage: storage,
                                       defaults: defaults,
-                                      freeSpaceProvider: FakeFreeSpaceProvider(capacity: 2_000_000_000),
+                                      freeSpaceProvider: FakeFreeSpaceProvider(capacity: 8_000_000_000),
                                       downloader: downloader)
         await succeeding.download(.fast)
         XCTAssertEqual(succeeding.state, .ready)
@@ -542,14 +555,30 @@ final class ModelManagerTests: XCTestCase {
 
         let balancedEN = ModelManager.presetLabel(.balanced, setting: "en")
         XCTAssertTrue(balancedEN.contains("Balanced"), balancedEN)
-        XCTAssertTrue(balancedEN.contains("487"), balancedEN)
+        XCTAssertTrue(balancedEN.contains("4.0 GB"), balancedEN)
         let balancedRU = ModelManager.presetLabel(.balanced, setting: "ru")
         XCTAssertTrue(balancedRU.contains("Сбалансированная"), balancedRU)
-        XCTAssertTrue(balancedRU.contains("487"), balancedRU)
+        XCTAssertTrue(balancedRU.contains("4.0 ГБ"), balancedRU)
         let fastEN = ModelManager.presetLabel(.fast, setting: "en")
         XCTAssertTrue(fastEN.contains("Fast"), fastEN)
+        XCTAssertTrue(fastEN.contains("1.3 GB"), fastEN)
         let qualityEN = ModelManager.presetLabel(.quality, setting: "en")
         XCTAssertTrue(qualityEN.contains("Quality"), qualityEN)
+        XCTAssertTrue(qualityEN.contains("5.3 GB"), qualityEN)
+    }
+
+    func testRequiredFreeBytesCoversDownloadOnDiskAndHeadroom() {
+        for preset in ModelPreset.allCases {
+            XCTAssertEqual(preset.requiredFreeBytes,
+                           preset.approximateDownloadBytes
+                             + preset.approximateOnDiskBytes
+                             + ModelPreset.freeSpaceHeadroomBytes,
+                           "\(preset.rawValue) requiredFreeBytes must include download, on-disk and headroom")
+        }
+        XCTAssertEqual(ModelPreset.fast.approximateOnDiskBytes, 1_300_000_000)
+        XCTAssertEqual(ModelPreset.balanced.approximateOnDiskBytes, 4_000_000_000)
+        XCTAssertEqual(ModelPreset.quality.approximateOnDiskBytes, 5_300_000_000)
+        XCTAssertEqual(ModelPreset.balanced.approximateOnDiskMegabytes, 4_000)
     }
 
     @MainActor
@@ -564,7 +593,7 @@ final class ModelManagerTests: XCTestCase {
                                              onModelStart: { started.fulfill() })
         let manager = ModelManager(storage: storage,
                                    defaults: defaults,
-                                   freeSpaceProvider: FakeFreeSpaceProvider(capacity: 2_000_000_000),
+                                   freeSpaceProvider: FakeFreeSpaceProvider(capacity: 8_000_000_000),
                                    downloader: downloader)
 
         let task = Task { await manager.download(.fast) }

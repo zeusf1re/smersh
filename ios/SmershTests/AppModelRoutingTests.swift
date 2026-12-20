@@ -273,7 +273,7 @@ final class AppModelRoutingTests: XCTestCase {
         let downloader = FakeModelDownloader(storage: storage, createsFiles: true)
         let manager = ModelManager(storage: storage,
                                    defaults: defaults,
-                                   freeSpaceProvider: FakeFreeSpaceProvider(capacity: 2_000_000_000),
+                                   freeSpaceProvider: FakeFreeSpaceProvider(capacity: 8_000_000_000),
                                    downloader: downloader)
         let model = AppModel(historyStore: HistoryStore(directory: directory),
                              transcriptionService: service,
@@ -377,7 +377,7 @@ final class AppModelRoutingTests: XCTestCase {
                                              modelError: FakeDownloadFailure())
         let manager = ModelManager(storage: storage,
                                    defaults: defaults,
-                                   freeSpaceProvider: FakeFreeSpaceProvider(capacity: 2_000_000_000),
+                                   freeSpaceProvider: FakeFreeSpaceProvider(capacity: 8_000_000_000),
                                    downloader: downloader)
         let model = AppModel(historyStore: HistoryStore(directory: directory),
                              transcriptionService: service,

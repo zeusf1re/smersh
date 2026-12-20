@@ -25,9 +25,12 @@ to Telegram).
   system share sheet, including Telegram), Clear, and Retry after an error.
 - Local history (last 100 transcripts) with search, copy, share, swipe delete,
   and clear all.
-- Speech model manager in Settings: presets Fast (~147 MB), Balanced
-  (~487 MB, default), and Quality (~627 MB); download progress and Cancel;
-  Delete model; a free-space check before download and the available space.
+- Speech model manager in Settings: presets Fast (~147 MB download, ~1.1 GB
+  on disk, ≈1.3 GB free-space budget), Balanced (~487 MB download, ~3.6 GB
+  on disk, ≈4.0 GB free-space budget, default), and Quality (~627 MB
+  download, ~4.7 GB on disk, ≈5.3 GB free-space budget); download progress
+  and Cancel; Delete model; a free-space check before download and the
+  available space.
 - Optional Mac link: Bonjour discovery of Macs advertising `_smersh._tcp` or
   manual URL entry. The access token is verified against `GET /v1/status`
   before saving and stored in the Keychain. Settings shows Connect Mac, paired
@@ -45,18 +48,25 @@ No pairing is required on first launch; the app starts in local iPhone mode.
 
 - The Whisper model is not bundled in the app. The first local transcription
   (or Download model in Settings) lets you download the selected preset — Fast
-  (`openai_whisper-base`, ~147 MB), Balanced (`openai_whisper-small`, ~487 MB,
-  default), or Quality (`openai_whisper-large-v3-v20240930_626MB`, ~627 MB) —
-  plus its tokenizer from Hugging Face (`argmaxinc/whisperkit-coreml` and the
-  matching `openai/whisper-*` tokenizer repository). The download needs
-  internet access once.
+  (`openai_whisper-base`, ~147 MB download, ~1.1 GB on disk), Balanced
+  (`openai_whisper-small`, ~487 MB download, ~3.6 GB on disk, default), or
+  Quality (`openai_whisper-large-v3-v20240930_626MB`, ~627 MB download,
+  ~4.7 GB on disk) — plus its tokenizer from Hugging Face
+  (`argmaxinc/whisperkit-coreml` and the matching `openai/whisper-*` tokenizer
+  repository). The download needs internet access once.
 - If the local engine is chosen but the model is not downloaded yet, the
   recording is kept and the app offers to download the model and then
   transcribe it.
 - Models and tokenizers are stored under Application Support
-  (`Smersh/whisper`) and excluded from iCloud backup. A free-space check
-  (download size plus 100 MB headroom) runs before every download; downloads
-  can be cancelled and partial files are kept on disk. The next attempt may
+  (`Smersh/whisper`) and excluded from iCloud backup. Core ML decompresses the
+  downloaded `.mlmodelc` bundles on disk, so the footprint after download is
+  roughly 7.5× the download size (measured decompressed footprints on disk:
+  Fast ≈1.1 GB, Balanced ≈3.6 GB, Quality ≈4.7 GB). A free-space check
+  therefore requires the transient download + a conservative on-disk budget
+  (`ModelPreset.approximateOnDiskBytes`: Fast ≈1.3 GB, Balanced ≈4.0 GB,
+  Quality ≈5.3 GB) + 100 MB headroom (total required: Fast ≈1.55 GB,
+  Balanced ≈4.59 GB, Quality ≈6.03 GB); downloads can be
+  cancelled and partial files are kept on disk. The next attempt may
   resume them through WhisperKit's Hugging Face Hub downloader (resume is
   best-effort and is not covered by unit tests). Delete model removes the
   model folder, the tokenizer files, and the Hugging Face cache metadata for
@@ -64,6 +74,72 @@ No pairing is required on first launch; the app starts in local iPhone mode.
 - After the download the app works fully offline, including airplane mode: the
   engine loads only local model and tokenizer files and never fetches remote
   configuration.
+
+### Measured model calibration (iPhone 14 Pro, A16)
+
+Measured with the benchmark harness on the bundled EN/RU fixtures:
+
+| Preset | Model | Download | Download time | Decompressed on disk (measured) | Free-space budget | Load | Cold EN | Warm EN | RTF EN | RTF RU | CER EN | CER RU | Peak RAM | RAM delta | Thermal |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Fast | `openai_whisper-base` | ~147 MB | 28.18 s | ~1.1 GB | ≈1.3 GB | 8.21 s | 9.16 s | 0.953 s | 0.021 | 0.036 | 0.0% | 3.30% | 232.2 MB | 62.4 MB | nominal |
+| Balanced (default) | `openai_whisper-small` | ~487 MB | not recorded | ~3.6 GB | ≈4.0 GB | 22.99 s | 25.63 s | 2.64 s | 0.058 | 0.088 | 0.0% | 0.55% | 401.0 MB | 110.0 MB | nominal |
+| Quality (opt-in) | `openai_whisper-large-v3-v20240930_626MB` | ~627 MB | 70.99 s | ~4.7 GB | ≈5.3 GB | 89.03 s | 93.81 s | 4.77 s | 0.105 | 0.132 | 0.0% | 0.55% | 547.4 MB | 42.3 MB | fair |
+
+- Download time is the first-time Hugging Face download on the device; load is
+  estimated as cold EN − warm EN; cold EN and warm EN are the first and second
+  English transcription runs on the device. RTF is processing time divided by
+  audio duration (lower is faster); CER is the normalized character error rate
+  on the fixture; peak RAM is the process high-water mark and RAM delta is the
+  resident growth from before the cold run until after the warm RU run; thermal
+  is `ProcessInfo.thermalState` at the end of the run.
+- "Decompressed on disk" is the measured footprint of the unpacked `.mlmodelc`
+  bundles plus tokenizer; "free-space budget" is the conservative value used by
+  the free-space check (`ModelPreset.approximateOnDiskBytes`), which covers the
+  measured footprint with margin.
+- `balanced` (`openai_whisper-small`) is the default: it has the same Russian
+  accuracy as `quality` (0.55% CER) at half the RTF, 401.0 MB peak RAM, and
+  stays at nominal thermal state.
+- `quality` (large-v3) reaches `thermalState = fair` already on a short run,
+  so it is opt-in; expect more throttling on long recordings.
+- `fast` (base) is the fastest preset (RTF 0.021 EN / 0.036 RU) with 232.2 MB
+  peak RAM and nominal thermal state, but Russian accuracy drops to 3.30% CER;
+  pick it only when speed matters more than accuracy.
+
+### Benchmark harness
+
+The calibration numbers above come from `SmershTests/TranscriptionBenchmarkTests`,
+which is disabled by default so `make ios-test` stays fast. Enable it with:
+
+- `SMERSH_BENCHMARK=1` — run the benchmark test.
+- `SMERSH_BENCHMARK_PRESETS=fast,balanced,quality` — comma-separated presets
+  to measure (default: `fast,balanced`; `quality` only when explicitly listed).
+  Run one preset per test process when comparing peak RAM, because
+  `residentPeakMB` is a per-process high-water mark.
+- `SMERSH_BENCHMARK_SKIP_DOWNLOAD=1` — do not download missing models; the
+  preset is reported as skipped (offline smoke run).
+
+`xcodebuild test` does not pass the shell environment directly to the test
+runner on a device: prefix the variables with `TEST_RUNNER_` as well:
+
+```sh
+SMERSH_BENCHMARK=1 \
+SMERSH_BENCHMARK_PRESETS=balanced \
+SMERSH_BENCHMARK_SKIP_DOWNLOAD=1 \
+TEST_RUNNER_SMERSH_BENCHMARK=1 \
+TEST_RUNNER_SMERSH_BENCHMARK_PRESETS=balanced \
+DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcodebuild test \
+  -project ios/Smersh.xcodeproj -scheme Smersh \
+  -destination 'platform=iOS,id=<device-udid>' \
+  -allowProvisioningUpdates \
+  -only-testing:SmershTests/TranscriptionBenchmarkTests
+```
+
+Reports are written to
+`<Application Support>/Smersh/benchmark/benchmark-<yyyyMMdd-HHmmss>.json` in the
+app container (the most recent 10 are kept, excluded from iCloud backup).
+Device runs need `-allowProvisioningUpdates` so Xcode can refresh the Personal
+Team provisioning profile; `TEST_RUNNER_` variables are required for any
+explicit environment variable passed to tests on a device.
 
 ## Mac (optional)
 

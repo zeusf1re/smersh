@@ -99,6 +99,7 @@ enum Localizer {
         "Сбалансированная": "Balanced",
         "Качественная": "Quality",
         "~%lld МБ": "~%lld MB",
+        "~%.1f ГБ": "~%.1f GB",
         "Модель не скачана": "Model not downloaded",
         "Загрузка… %ld%%": "Downloading… %ld%%",
         "Модель загружена и готова": "Model downloaded and ready",
@@ -117,8 +118,8 @@ enum Localizer {
         "Не удалось удалить модель.": "Could not delete the model.",
         "Не удалось подготовить хранилище для модели.": "Could not prepare storage for the model.",
         "Не удалось проверить свободное место на устройстве.": "Could not check free space on the device.",
-        "Недостаточно свободного места для загрузки модели: нужно ~%lld МБ, доступно ~%lld МБ.":
-            "Not enough free space to download the model: need ~%lld MB, available ~%lld MB.",
+        "Недостаточно свободного места для загрузки модели: нужно %@, доступно %@.":
+            "Not enough free space to download the model: need %@, available %@.",
         "Загрузка модели не завершилась. Попробуйте ещё раз.":
             "The model download did not complete. Try again.",
         "Не удалось загрузить модель. Проверьте подключение к интернету и свободное место.":

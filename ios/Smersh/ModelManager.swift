@@ -1,8 +1,10 @@
 import Foundation
 import WhisperKit
 
-/// User-facing model tiers. Sizes are approximate decimal MB totals from the
-/// published `argmaxinc/whisperkit-coreml` repository (model folder + tokenizer).
+/// User-facing model tiers. Download sizes are approximate decimal MB totals
+/// from the published `argmaxinc/whisperkit-coreml` repository (model folder +
+/// tokenizer); on-disk values are conservative free-space budgets for the
+/// decompressed Core ML bundles.
 enum ModelPreset: String, CaseIterable, Identifiable, Sendable {
     case fast
     case balanced
@@ -46,6 +48,23 @@ enum ModelPreset: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
+    /// Conservative on-disk footprint of the decompressed Core ML bundles
+    /// (`.mlmodelc` + tokenizer) in bytes. On-device calibration on an
+    /// iPhone 14 Pro (A16) measured ~7.5× the download size once Core ML
+    /// unpacks the model: base ≈1.1 GB, small ≈3.6 GB, large-v3 ≈4.7 GB.
+    /// The values below cover the measured decompressed `.mlmodelc` bundles
+    /// plus tokenizer with a safety margin.
+    var approximateOnDiskBytes: Int64 {
+        switch self {
+        case .fast:
+            return 1_300_000_000
+        case .balanced:
+            return 4_000_000_000
+        case .quality:
+            return 5_300_000_000
+        }
+    }
+
     /// Russian source label for the preset picker (localized via `Localizer`).
     var russianTitle: String {
         switch self {
@@ -58,15 +77,18 @@ enum ModelPreset: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    var approximateDownloadMegabytes: Int64 {
-        approximateDownloadBytes / 1_000_000
+    var approximateOnDiskMegabytes: Int64 {
+        approximateOnDiskBytes / 1_000_000
     }
 
-    /// Extra headroom required on top of the download size before starting.
+    /// Extra headroom required on top of the download and on-disk sizes
+    /// before starting.
     static let freeSpaceHeadroomBytes: Int64 = 100_000_000
 
+    /// Free space required before a download may start: the transient
+    /// download plus the decompressed on-disk footprint plus headroom.
     var requiredFreeBytes: Int64 {
-        approximateDownloadBytes + Self.freeSpaceHeadroomBytes
+        approximateDownloadBytes + approximateOnDiskBytes + Self.freeSpaceHeadroomBytes
     }
 }
 
@@ -608,15 +630,32 @@ final class ModelManager: ObservableObject {
     static func insufficientSpaceMessage(requiredBytes: Int64,
                                          availableBytes: Int64,
                                          setting: String) -> String {
-        let format = Localizer.t("Недостаточно свободного места для загрузки модели: нужно ~%lld МБ, доступно ~%lld МБ.",
+        let format = Localizer.t("Недостаточно свободного места для загрузки модели: нужно %@, доступно %@.",
                                  setting)
-        return String(format: format, requiredBytes / 1_000_000, availableBytes / 1_000_000)
+        return String(format: format,
+                      formattedApproximateBytes(requiredBytes, setting: setting),
+                      formattedApproximateBytes(availableBytes, setting: setting))
+    }
+
+    /// Human-readable approximate byte size: GB with one decimal for sizes of
+    /// 1 GB and above, MB otherwise, localized.
+    nonisolated static func formattedApproximateBytes(_ bytes: Int64, setting: String) -> String {
+        if bytes >= 1_000_000_000 {
+            let gigabytes = Double(bytes) / 1_000_000_000
+            return String(format: Localizer.t("~%.1f ГБ", setting), gigabytes)
+        }
+        return String(format: Localizer.t("~%lld МБ", setting), max(0, bytes) / 1_000_000)
+    }
+
+    /// Human-readable on-disk footprint budget of a preset (GB with one
+    /// decimal for sizes of 1 GB and above, MB otherwise), localized.
+    nonisolated static func formattedOnDiskSize(_ preset: ModelPreset, setting: String) -> String {
+        formattedApproximateBytes(preset.approximateOnDiskBytes, setting: setting)
     }
 
     nonisolated static func presetLabel(_ preset: ModelPreset, setting: String) -> String {
         let title = Localizer.t(preset.russianTitle, setting)
-        let size = String(format: Localizer.t("~%lld МБ", setting),
-                          preset.approximateDownloadMegabytes)
+        let size = formattedOnDiskSize(preset, setting: setting)
         return "\(title) — \(size)"
     }
 
