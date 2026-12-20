@@ -17,3 +17,6 @@ TESTS.org
 # Xcode user data
 *.xcuserstate
 xcuserdata/
+
+# Pi runtime artifacts
+.pi/subagents/
