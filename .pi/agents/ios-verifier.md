@@ -3,7 +3,7 @@ name: ios-verifier
 description: Read-only build, test, simulator and iPhone verifier for Smersh iOS. Runs Xcode/simctl/devicectl or Xcode MCP checks, captures evidence, and reports pass/fail without editing code.
 model: opencode-go/deepseek-v4-pro
 thinking: high
-tools: read, grep, find, ls, bash, mcp:xcode, contact_supervisor
+tools: read, grep, find, ls, bash, contact_supervisor
 systemPromptMode: replace
 inheritProjectContext: true
 inheritGlobalContext: false
