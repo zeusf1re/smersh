@@ -8,7 +8,7 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    DEVELOPMENT_TEAM: ""
+    DEVELOPMENT_TEAM: HGB6PV8PRU
     CODE_SIGN_STYLE: Automatic
 targets:
   Smersh:
