@@ -43,6 +43,10 @@ targets:
     platform: iOS
     sources:
       - path: SmershTests
+        excludes:
+          - Fixtures
+      - path: SmershTests/Fixtures
+        buildPhase: resources
     dependencies:
       - target: Smersh
     settings:

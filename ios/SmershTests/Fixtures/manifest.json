@@ -1,0 +1,12 @@
+{
+  "en_speech.wav": {
+    "lang": "en",
+    "duration_sec": 45.28,
+    "reference": "Speech recognition is the process of converting spoken language into written text. Modern systems use neural networks trained on thousands of hours of audio. These models can recognize many languages, handle background noise, and produce accurate punctuation. On mobile devices, small and efficient models make it possible to transcribe speech without sending audio to a server. This protects user privacy because the data never leaves the phone. The technology is used for dictation, subtitles, voice commands, and accessibility features. Accuracy depends on the model size, the audio quality, and the speaker's pronunciation. Smaller models are faster but less accurate, while larger models produce better results at the cost of more memory and compute."
+  },
+  "ru_speech.wav": {
+    "lang": "ru",
+    "duration_sec": 27.41,
+    "reference": "Распознавание речи переводит устную речь в текст. Современные модели обучаются на тысячах часов аудиозаписей и хорошо понимают разные языки, шум и акценты. На телефоне компактные модели позволяют расшифровывать речь без отправки звука на сервер, поэтому данные не покидают устройство. Технологию используют для диктовки, субтитров и голосовых команд. Точность зависит от размера модели, качества записи и произношения говорящего."
+  }
+}

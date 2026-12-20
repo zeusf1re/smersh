@@ -6,6 +6,7 @@ dist/
 *.dSYM/
 vendor/
 *.wav
+!ios/SmershTests/Fixtures/*.wav
 *.log
 
 # Модель не коммитим (547 МБ)
