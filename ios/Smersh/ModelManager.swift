@@ -189,23 +189,34 @@ struct WhisperModelStorage: Sendable {
         }
     }
 
-    /// Minimum size for required Core ML model files. Rejects empty or
-    /// truncated downloads while staying small enough for real model metadata.
+    /// Minimum size for Core ML weight and program files. Rejects empty or
+    /// truncated downloads.
     static let minimumModelFileBytes: Int64 = 1_024
 
-    /// Files that must be non-empty for a model folder to be usable offline.
-    /// These are the Core ML components WhisperKit loads and their weights.
-    static let requiredModelFiles: [String] = [
+    /// `coremldata.bin` files are tiny metadata blobs (~328–633 bytes in the
+    /// published `argmaxinc/whisperkit-coreml` models), so only non-empty
+    /// presence is required instead of the weight-file threshold.
+    static let minimumModelMetadataFileBytes: Int64 = 1
+
+    /// Core ML weight and program files that must be non-trivially sized.
+    static let requiredModelDataFiles: [String] = [
         "AudioEncoder.mlmodelc/weights/weight.bin",
         "AudioEncoder.mlmodelc/model.mil",
-        "AudioEncoder.mlmodelc/coremldata.bin",
         "MelSpectrogram.mlmodelc/weights/weight.bin",
         "MelSpectrogram.mlmodelc/model.mil",
-        "MelSpectrogram.mlmodelc/coremldata.bin",
         "TextDecoder.mlmodelc/weights/weight.bin",
         "TextDecoder.mlmodelc/model.mil",
+    ]
+
+    /// Core ML metadata files that must exist and be non-empty.
+    static let requiredModelMetadataFiles: [String] = [
+        "AudioEncoder.mlmodelc/coremldata.bin",
+        "MelSpectrogram.mlmodelc/coremldata.bin",
         "TextDecoder.mlmodelc/coremldata.bin",
     ]
+
+    /// All files required for a model folder to be usable offline.
+    static let requiredModelFiles: [String] = requiredModelDataFiles + requiredModelMetadataFiles
 
     static let requiredTokenizerFiles: [String] = [
         "tokenizer.json",
@@ -214,9 +225,14 @@ struct WhisperModelStorage: Sendable {
 
     func isModelPresent(variant: String) -> Bool {
         let directory = modelDirectory(for: variant)
-        return Self.requiredModelFiles.allSatisfy { relative in
+        let dataFilesPresent = Self.requiredModelDataFiles.allSatisfy { relative in
             Self.isRegularFile(directory.appendingPathComponent(relative),
                                minimumBytes: Self.minimumModelFileBytes)
+        }
+        guard dataFilesPresent else { return false }
+        return Self.requiredModelMetadataFiles.allSatisfy { relative in
+            Self.isRegularFile(directory.appendingPathComponent(relative),
+                               minimumBytes: Self.minimumModelMetadataFileBytes)
         }
     }
 

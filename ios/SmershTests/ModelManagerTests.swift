@@ -257,6 +257,36 @@ final class ModelManagerTests: XCTestCase {
                        "A 1-byte weight/model file must be treated as truncated")
     }
 
+    func testReadinessAcceptsTinyCoreMLMetadataAndRejectsEmptyWeights() throws {
+        let directory = try makeTempManagerDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storage = WhisperModelStorage(baseDirectory: directory.appendingPathComponent("whisper"))
+        try writeRequiredModelFilesForTest(storage: storage, variant: ModelPreset.fast.variant)
+        try writeRequiredTokenizerFilesForTest(storage: storage, repoID: ModelPreset.fast.tokenizerRepoID)
+
+        // Real `coremldata.bin` files are ~328–633 bytes, below the 1024-byte
+        // threshold used for weights/model.mil, yet the model is complete.
+        let modelDirectory = storage.modelDirectory(for: ModelPreset.fast.variant)
+        for relative in WhisperModelStorage.requiredModelMetadataFiles {
+            let url = modelDirectory.appendingPathComponent(relative)
+            let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+            let size = try XCTUnwrap((attributes[.size] as? NSNumber)?.int64Value)
+            XCTAssertGreaterThanOrEqual(size, WhisperModelStorage.minimumModelMetadataFileBytes)
+            XCTAssertLessThan(size, WhisperModelStorage.minimumModelFileBytes)
+        }
+        XCTAssertTrue(storage.isModelPresent(variant: ModelPreset.fast.variant))
+        XCTAssertTrue(storage.isReady(preset: .fast))
+
+        // A missing or 0-byte weight.bin still rejects the model.
+        let weightURL = modelDirectory.appendingPathComponent("AudioEncoder.mlmodelc/weights/weight.bin")
+        try FileManager.default.removeItem(at: weightURL)
+        XCTAssertFalse(storage.isReady(preset: .fast))
+
+        try Data().write(to: weightURL)
+        XCTAssertFalse(storage.isModelPresent(variant: ModelPreset.fast.variant))
+        XCTAssertFalse(storage.isReady(preset: .fast))
+    }
+
     @MainActor
     func testDeleteRemovesModelTokenizerAndCacheAndResetsState() async throws {
         let directory = try makeTempManagerDirectory()
@@ -678,11 +708,19 @@ private func makeTempManagerDirectory() throws -> URL {
 func writeRequiredModelFilesForTest(storage: WhisperModelStorage, variant: String) throws {
     let fm = FileManager.default
     let directory = storage.modelDirectory(for: variant)
-    let payload = Data(repeating: 1, count: Int(WhisperModelStorage.minimumModelFileBytes))
-    for relative in WhisperModelStorage.requiredModelFiles {
+    let dataPayload = Data(repeating: 1, count: Int(WhisperModelStorage.minimumModelFileBytes))
+    // Real coremldata.bin files are tiny (~328–633 bytes); use a realistic size
+    // so readiness tests catch regressions that require 1024 bytes for them.
+    let metadataPayload = Data(repeating: 2, count: 350)
+    for relative in WhisperModelStorage.requiredModelDataFiles {
         let url = directory.appendingPathComponent(relative)
         try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try payload.write(to: url)
+        try dataPayload.write(to: url)
+    }
+    for relative in WhisperModelStorage.requiredModelMetadataFiles {
+        let url = directory.appendingPathComponent(relative)
+        try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try metadataPayload.write(to: url)
     }
 }
 
