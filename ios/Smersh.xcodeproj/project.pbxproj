@@ -14,6 +14,7 @@
 		3EA0F6A5BCBA000DFCC7222D /* SmershTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3788EC5AD7C92769CE99C2F /* SmershTests.swift */; };
 		4E3C820FABAD9D97FCEA12BD /* SmershApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = F40C8C2E1C893A371BAF51CE /* SmershApp.swift */; };
 		571F0054C21E0C8E82A2DFD9 /* SmershUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B59D84BBEDCA828F0FBEBC8 /* SmershUITests.swift */; };
+		6B50A8BF6087919427664254 /* WhisperKit in Frameworks */ = {isa = PBXBuildFile; productRef = 7B453A67D1710A25C36A4B0D /* WhisperKit */; };
 		7BB6CD2AB6C5BF624E2788AB /* Views.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2C95590F1B3D508C6F14492 /* Views.swift */; };
 		840F5357F6AD48293010DC9D /* MacLinkClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = F7E283D9B9DBD07D76257ECE /* MacLinkClient.swift */; };
 		96686F0E84283A3AEF4FD8C8 /* MacDiscovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = C6F23387988797674697177C /* MacDiscovery.swift */; };
@@ -64,6 +65,17 @@
 		F40C8C2E1C893A371BAF51CE /* SmershApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SmershApp.swift; sourceTree = "<group>"; };
 		F7E283D9B9DBD07D76257ECE /* MacLinkClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacLinkClient.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		0A48034B0A70A62067AA32CA /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				6B50A8BF6087919427664254 /* WhisperKit in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
 		383136F583C42899F4E6BC5F /* Resources */ = {
@@ -140,6 +152,7 @@
 			buildPhases = (
 				02DF6CACCB68D1D617A2DDC7 /* Sources */,
 				92C745B754AE46878887E31E /* Resources */,
+				0A48034B0A70A62067AA32CA /* Frameworks */,
 			);
 			buildRules = (
 			);
@@ -147,6 +160,7 @@
 			);
 			name = Smersh;
 			packageProductDependencies = (
+				7B453A67D1710A25C36A4B0D /* WhisperKit */,
 			);
 			productName = Smersh;
 			productReference = 5EA11C5B387C116F8E1A2D95 /* Smersh.app */;
@@ -222,6 +236,9 @@
 			);
 			mainGroup = 6B26FD666671BA7D58EDAD18;
 			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				D2B75DD34D2619E06E6AA442 /* XCRemoteSwiftPackageReference "argmax-oss-swift" */,
+			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 83333E9FB5E79A2C1CAE50A0 /* Products */;
 			projectDirPath = "";
@@ -587,6 +604,25 @@
 			defaultConfigurationName = Debug;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		D2B75DD34D2619E06E6AA442 /* XCRemoteSwiftPackageReference "argmax-oss-swift" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/argmaxinc/argmax-oss-swift";
+			requirement = {
+				kind = exactVersion;
+				version = 1.2.0;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		7B453A67D1710A25C36A4B0D /* WhisperKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = D2B75DD34D2619E06E6AA442 /* XCRemoteSwiftPackageReference "argmax-oss-swift" */;
+			productName = WhisperKit;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 825CF4DB0EF9FA8C533F3D33 /* Project object */;
 }
