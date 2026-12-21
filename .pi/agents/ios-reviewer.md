@@ -2,7 +2,7 @@
 name: ios-reviewer
 description: Read-only reviewer for Smersh iOS diffs and plans. Finds correctness, edge-case, UX, privacy, resource, test and requirement gaps with file/line evidence; never edits files.
 model: opencode-go/deepseek-v4-pro
-thinking: high
+thinking: max
 tools: read, grep, find, ls, bash, contact_supervisor
 systemPromptMode: replace
 inheritProjectContext: true

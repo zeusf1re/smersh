@@ -91,17 +91,20 @@
 ## Pi: проектные субагенты и оркестрация (iOS-задача)
 
 Проектные роли лежат в `.pi/agents/` и читаются Pi только в доверенном проекте
-(при первом запуске `pi` в каталоге подтвердить trust). Это НЕ глобальные роли,
-`~/.pi/agent/settings.json` не меняется. Xcode MCP для Pi — в `.pi/mcp.json`.
+(при первом запуске `pi` в каталоге подтвердить trust). Xcode MCP для Pi — в
+`.pi/mcp.json`. Модели builtin-ролей (lead/scout/oracle/reviewer) задаются
+переопределениями в `~/.pi/agent/settings.json` (утверждено 2026-12-20).
 
 | Роль | Агент | Модель | Доступ |
 |---|---|---|---|
-| Разведка кода | builtin `scout` | flash | read-only + bash |
+| TeamLid (lead-сессия) | текущая сессия | flash / max | всё |
+| Разведка кода | builtin `scout` | flash / high | read-only + bash |
 | Исследование доков/API | `ios-researcher` | flash / high | read-only + bash/curl |
-| Архитектура, спорные решения | builtin `oracle` | pro / high | read-only |
+| Архитектура, спорные решения | builtin `oracle` | flash / max | read-only |
 | Единственный исполнитель | `ios-worker` | flash / high | read/grep/find/ls/bash/edit/write |
-| Ревью (2 параллельных фокуса) | `ios-reviewer` | pro / high | read-only + bash |
-| Сборка, тесты, симулятор, iPhone | `ios-verifier` | pro / high | read-only + bash + `mcp:xcode` |
+| Ревью (фокус A) | `ios-reviewer` | v4-pro / max | read-only + bash |
+| Ревью (фокус B) | `ios-reviewer-flash` | flash / max | read-only + bash |
+| Сборка, тесты, симулятор, iPhone | `ios-verifier` | flash / max | read-only + bash |
 
 Правила:
 - Исходники/конфиги/тесты меняет **только `ios-worker`**. Reviewer, verifier,
@@ -109,8 +112,8 @@
 - `ios-worker` не коммитит и не пушит сам; изменения остаются в рабочем дереве
   для ревью/проверки. Коммиты и релиз делает lead после прохождения гейтов.
 - Каждый milestone: бриф воркеру (цель, файлы, ограничения, критерии приёмки,
-  что не трогать) → реализация → свежий `ios-reviewer` (два параллельно с
-  разными фокусами: корректность/edge cases и UX/приватность/ресурсы) →
+  что не трогать) → реализация → свежие `ios-reviewer` + `ios-reviewer-flash`
+  параллельно с разными фокусами (корректность/edge cases и UX/приватность/ресурсы) →
   исправления воркером → повторный свежий reviewer до отсутствия P0/P1 →
   `ios-verifier` (build/unit/UI/simulator/device) → приёмка lead.
 - `oracle` вызывается до начала крупной реализации и при каждом спорном
@@ -133,7 +136,8 @@
 2. `oracle` проверяет архитектуру и план; lead фиксирует решения.
 3. `ios-worker` реализует milestones: движок/авто-выбор → WhisperKit + модели +
    аудио/чанки/фон → UI без обязательного Mac + Share/Telegram → тесты/доки.
-4. После каждого milestone — `ios-reviewer` ×2, исправления, `ios-verifier`.
+4. После каждого milestone — `ios-reviewer` + `ios-reviewer-flash` (2 параллельных
+   фокуса), исправления, `ios-verifier`.
 5. `ios-verifier` (или lead) ставит сборку на iPhone 14 Pro и проверяет:
    airplane mode/без Mac, длинную русскую запись 1–5 минут, скачивание модели,
    отмену/повтор, clipboard/Share в Telegram, RU/EN, историю и регресс
