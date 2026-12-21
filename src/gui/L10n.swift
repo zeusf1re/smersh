@@ -286,6 +286,38 @@ enum L10n {
         "нижний регистр": "lowercase",
         "Обернуть в Markdown": "Wrap in Markdown",
         "Скопировать как текст": "Copy as plain text",
+        "Переписать выделенное": "Rewrite selection",
+        "Переписываю…": "Rewriting…",
+        "Для переписывания включите «Улучшать текст после распознавания» в настройках постобработки.":
+            "To rewrite text, turn on “Improve text after recognition” in post-processing settings.",
+        "Целевое приложение изменилось. Результат скопирован в буфер обмена.":
+            "The target app changed. The result was copied to the clipboard.",
+        "Выделение изменилось или не удалось его подтвердить. Результат скопирован в буфер обмена.":
+            "The selection changed or could not be confirmed. The result was copied to the clipboard.",
+        "Не найден вспомогательный процесс постобработки (smersh-llm). Выделение не изменено.":
+            "The post-processing helper process (smersh-llm) was not found. The selection was not changed.",
+        "Вспомогательный процесс постобработки получил некорректные аргументы. Выделение не изменено.":
+            "The post-processing helper process received invalid arguments. The selection was not changed.",
+        "Не удалось прочитать исходный текст для переписывания. Выделение не изменено.":
+            "Could not read the original text for rewriting. The selection was not changed.",
+        "Постобработка не удалась. Выделение не изменено.":
+            "Post-processing failed. The selection was not changed.",
+        "Не удалось записать результат переписывания. Выделение не изменено.":
+            "Could not write the rewritten result. The selection was not changed.",
+        "Не удалось создать временные файлы для переписывания. Выделение не изменено.":
+            "Could not create temporary files for rewriting. The selection was not changed.",
+        "Не удалось запустить переписывание. Выделение не изменено.":
+            "Could not start rewriting. The selection was not changed.",
+        "Переписывание заняло слишком много времени. Выделение не изменено.":
+            "Rewriting took too long. The selection was not changed.",
+        "Не удалось переписать текст (код %d). Выделение не изменено.":
+            "Could not rewrite the text (code %d). The selection was not changed.",
+        "Постобработка вернула пустой текст. Выделение не изменено.":
+            "Post-processing returned empty text. The selection was not changed.",
+        "Не удалось прочитать результат переписывания. Выделение не изменено.":
+            "Could not read the rewrite result. The selection was not changed.",
+        "Не удалось переписать текст. Выделение не изменено.":
+            "Could not rewrite the text. The selection was not changed.",
         "Не удалось запустить озвучивание.": "Could not start speech output.",
         "Нет выделенного текста.": "No text is selected.",
         "Нет выделенного текста или приложение не передало его.":

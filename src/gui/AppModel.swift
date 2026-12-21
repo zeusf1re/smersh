@@ -220,6 +220,7 @@ final class AppModel: ObservableObject {
             saveConfig()
         }
         refreshPermissions()
+        TextRewrite.sweepStaleTempDirs()
         startDaemon()
         updateLocalServer()
         startTimer()
@@ -229,6 +230,7 @@ final class AppModel: ObservableObject {
     }
 
     func shutdown() {
+        SelectionService.shared.cancelActiveRewrite()
         timer?.invalidate()
         timer = nil
         pttHeld = false
@@ -405,6 +407,7 @@ final class AppModel: ObservableObject {
 
     func toggle() {
         guard state != .transcribing else { return }
+        SelectionService.shared.cancelActiveRewrite()
         if daemonPid == nil || state == .stopped {
             startDaemon()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
@@ -434,6 +437,7 @@ final class AppModel: ObservableObject {
         guard !pttHeld else { return }
         pttHeld = true
         if state == .transcribing { return }
+        SelectionService.shared.cancelActiveRewrite()
         guard let pid = daemonPid, state != .stopped, Darwin.kill(pid, 0) == 0 else {
             startDaemon()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in

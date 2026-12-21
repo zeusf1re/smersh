@@ -9,7 +9,9 @@ Requirements
 ------------
 - macOS 27 or later
 - Apple Silicon (M1 or newer)
-- About 700 MB of disk space with local history and settings
+- About 700 MB of disk space with local history and settings (optional
+  post-processing models are downloaded separately: about 1.3 GB for the
+  light model or 5.7 GB for the smart model)
 - No Homebrew, Python, or Xcode on the target machine
 
 Download
@@ -57,9 +59,25 @@ Usage
   configured limit.
 - Hotkeys are ignored while transcription is running.
 - Select text and press ⌥⌘A to open the palette: read aloud, clean whitespace,
-  UPPERCASE, lowercase, wrap in Markdown, or copy as plain text. Use the mouse
-  or keys 1–6; Esc closes. If an app does not expose its selection, copy it
-  with ⌘C and use the Use clipboard option.
+  UPPERCASE, lowercase, wrap in Markdown, copy as plain text, or rewrite
+  selection (action 7 is always listed; when post-processing is off it shows
+  an alert and does nothing). Use the mouse or keys 1–7; Esc closes. If an
+  app does not expose its selection, copy it with ⌘C and use the Use
+  clipboard option. Rewrite copies its result to the clipboard with an alert
+  if the target app or selection changed; quitting cancels an active rewrite
+  and removes temporary files, and stale rewrite temp files are swept at app
+  start and before each rewrite.
+- Optional local post-processing (off by default): Settings → Post-processing
+  → Improve text after recognition. Providers are rules (no model), a bundled
+  llama.cpp helper with light/smart Qwen3.5 models, or a local Ollama at
+  127.0.0.1:11434. Models are downloaded separately from the app UI (Settings
+  → Post-processing → Manage models…) into ~/.local/share/smersh/models/llm/
+  and work offline; nothing is downloaded automatically. If the helper is
+  missing or fails, dictation keeps the pre-processing transcript and palette
+  rewrite alerts leaving the selection unchanged; provider failures inside the
+  helper fall back to rules. The daemon enforces post_timeout with no extra
+  grace; only the palette rewrite adds 1 second. Everything stays on this
+  Mac; no cloud LLM or telemetry.
 - Open File transcription in the settings window to turn audio or video files
   into TXT or SRT. Supported inputs: wav, mp3, flac, ogg, m4a, mp4, mov.
 - Dictations are saved locally to ~/.local/share/smersh/history.jsonl (90 days
@@ -136,4 +154,7 @@ the ad-hoc signature changes on every build. Press Request next to
 Accessibility in Smersh Settings to clear the stale entry and get a fresh one.
 
 Building from source is described in README.org. It is not required for normal
-use.
+use. A source build (make) also fetches the pinned llama.cpp b13578 macOS arm64
+tarball (~18 MB, SHA-256 verified, cached in vendor/cache) and bundles its MIT
+license notice at Contents/Resources/licenses/llama.cpp-LICENSE.txt; the first
+build needs network access if that cache is missing. No Xcode is required.

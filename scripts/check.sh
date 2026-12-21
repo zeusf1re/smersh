@@ -214,6 +214,13 @@ else
     bad "model manager tests failed"
 fi
 
+echo "== text rewrite =="
+if bash "$ROOT/scripts/test-text-rewrite.sh"; then
+    ok "text rewrite tests passed"
+else
+    bad "text rewrite tests failed"
+fi
+
 echo "== idle process =="
 pkill -f "^${GUI}( |$)" >/dev/null 2>&1 || true
 pkill -f "^${DAEMON}( |$)" >/dev/null 2>&1 || true

@@ -22,8 +22,13 @@ or subscriptions.
 - Automatic paste through Cmd+V or clipboard-only mode, switchable from the
   menu bar or settings window.
 - Selection actions in a non-activating palette: read aloud, clean whitespace,
-  change case, wrap in Markdown, copy as plain text, with a clipboard fallback
-  for apps that do not expose their selection.
+  change case, wrap in Markdown, copy as plain text, and rewrite selection
+  (optional local post-processing), with a clipboard fallback for apps that
+  do not expose their selection.
+- Optional local LLM post-processing (off by default, local only): rule-based
+  cleanup, a bundled pinned llama.cpp engine with downloadable light/smart
+  GGUF models and a model manager, or an installed local Ollama model. No
+  cloud LLM, no telemetry.
 - Vocabulary prompt for whisper and post-recognition replacements.
 - Local dictation history with search, copy, clear, and configurable retention
   (90 days by default, history can be disabled).
@@ -76,9 +81,15 @@ make
 make install
 #+end_src
 
-=make= fetches the whisper binaries, copies or downloads the model, builds the
-app, and signs it ad-hoc. =make install= copies it to =/Applications= and
-installs a login agent. Useful flags:
+=make= fetches the whisper binaries, fetches the pinned llama.cpp =b13578=
+macOS arm64 engine (~18 MB tarball, SHA-256 verified, cached in
+=vendor/cache=), copies or downloads the whisper model, builds the app, and
+signs it ad-hoc. The first build needs network access if the llama.cpp cache
+is missing; afterwards it works offline. No Xcode is required. The llama.cpp
+MIT license notice is bundled at
+=Contents/Resources/licenses/llama.cpp-LICENSE.txt= alongside the whisper
+vendor files. =make install= copies the app to =/Applications= and installs a
+login agent. Useful flags:
 
 #+begin_src sh
 NO_LAUNCH_AGENT=1 make install
@@ -104,7 +115,7 @@ SMERSH_INSTALL_DIR=~/Applications make install
 ** Selection actions
 Select text in any app and press =⌥⌘A=. A compact non-activating palette
 appears at the pointer without taking focus from the app. Choose with the
-mouse or number keys =1–6=:
+mouse or number keys =1–7=:
 
 1. Read aloud (system =say=)
 2. Clean whitespace
@@ -112,12 +123,83 @@ mouse or number keys =1–6=:
 4. lowercase
 5. Wrap in Markdown code block
 6. Copy as plain text
+7. Rewrite selection (always listed; uses the same provider, model, and
+   rule-based fallback when post-processing is enabled; shows a small
+   non-activating progress HUD with *Cancel*; if the target app changes or
+   disappears, or the selection/focused element changed or cannot be
+   confirmed, the result is copied to the clipboard instead of pasting into
+   the wrong app)
+
+If action 7 is chosen while post-processing is off, Smersh shows an alert
+asking to enable *Improve text after recognition* and does nothing. Starting
+another action or dictation, opening the palette, or quitting cancels an
+active rewrite, terminates the helper process group, and removes its temp
+files; stale =smersh-rewrite-*= temp directories are also swept at app
+start and before each rewrite.
 
 =Esc= or a click outside closes the palette. The palette first reads the
 accessibility selection, then tries the app's Edit → Copy menu item, then a
 synthetic =⌘C=. If the selection still cannot be read, Smersh offers *Use
 clipboard* to apply the action to text already on the clipboard. These actions
 need Accessibility access.
+
+** Post-processing (optional local LLM)
+Post-processing is off by default. Enable *Settings → Post-processing →
+Improve text after recognition* to remove fillers and fix basic punctuation
+locally after whisper recognition. It never uses a cloud service or
+telemetry, and the transcript is not written to logs.
+
+Providers:
+- *Rules (no model):* deterministic offline cleanup (RU/EN filler removal,
+  spacing, punctuation). Always available.
+- *Local model:* bundled pinned llama.cpp =b13578= one-shot helper
+  (=llama-completion=, MIT) with Qwen3.5 GGUF presets:
+  - Light: Qwen3.5-2B Q4_K_M, ~1.3 GB (1,280,835,840 bytes), Apache-2.0.
+  - Smart: Qwen3.5-9B Q4_K_M, ~5.7 GB (5,680,522,464 bytes), Apache-2.0;
+    shows an 8 GB RAM warning (the 9B model may run slowly or fail to start
+    on an 8 GB Mac) but still allows an informed choice.
+
+  Models are downloaded only from *Settings → Post-processing → Manage
+  models…*, with progress, cancel, delete, free-space check (200 MB
+  headroom), and streaming SHA-256 verification before atomic promotion.
+  They live in =~/.local/share/smersh/models/llm/= and the directory is
+  excluded from Time Machine/iCloud backups. Nothing is downloaded
+  automatically.
+- *Ollama:* local Ollama only at =http://127.0.0.1:11434= (loopback);
+  Smersh lists installed models and never pulls, downloads, or deletes them
+  (manage them with =ollama pull= / =ollama rm=). If Ollama is not running,
+  the URL is not loopback, or the selected model is unavailable, rule-based
+  cleanup is used as fallback.
+
+In dictation, a provider failure inside the helper (missing or unavailable
+model, invalid or empty output, or the helper's internal child timeout)
+falls back to rule-based cleanup inside the helper. The default timeout is
+15 seconds (=post_timeout=); the helper gives its child (llama.cpp or
+Ollama/curl) about 75% of =post_timeout= and stops it at that budget, so its
+rules fallback can finish and the helper exits before the daemon's timer.
+Only a helper-process or daemon =post_timeout= failure is different: if the
+helper process itself is missing, fails to start, exits non-zero, returns an
+unusable output, or is still running after =post_timeout=, the daemon kills
+it and keeps the pre-processing transcript. The daemon enforces
+=post_timeout= with no extra grace. A cold first llama.cpp/Metal run may take
+longer; if the helper exceeds =post_timeout=, the daemon keeps the
+pre-processing transcript.
+
+In the palette *Rewrite selection* action, a missing helper or a failed or
+timed-out rewrite shows an alert and leaves the selection unchanged; helper
+provider failures still return the rule-based result. Unlike the daemon, the
+palette outer timeout is =post_timeout= plus 1 second of grace so the helper
+can finish its rules fallback. Helper exit codes 2–5 (invalid arguments,
+unreadable input, post-processing failure, output write failure) show
+distinct localized alerts, and other codes keep the generic message with the
+numeric code.
+
+Privacy and scope: everything runs locally; there is no cloud LLM, no
+telemetry, and no transcript text in logs (only metadata such as provider,
+model, elapsed time, character counts, and fallback reason). Post-processing
+applies to the dictation pipeline and the palette's *Rewrite selection*
+action only; =smersh-cli transcribe=, file transcription in the app, and the
+Wi-Fi =/v1/transcribe= endpoint are unchanged.
 
 ** File transcription
 Open *Smersh → File transcription* from the settings window, drop one or more
@@ -383,6 +465,11 @@ ptt_key=14
 ptt_mods=cmd+opt
 history=1
 history_days=90
+post_enabled=0
+post_provider=rules
+post_model=light
+post_ollama_model=
+post_timeout=15
 net_enabled=0
 net_port=8787
 net_token=
@@ -399,6 +486,11 @@ net_token=
   *Settings → Hotkeys*.
 - =history=1= enables local history; set to =0= to stop saving new entries.
   =history_days= is the retention in days; =0= keeps entries forever.
+- =post_enabled=0= keeps post-processing off (no helper is spawned); set it
+  to =1= to enable it. =post_provider= is =rules=, =llama=, or =ollama=;
+  =post_model= is the preset =light= or =smart=; =post_ollama_model= is the
+  selected installed Ollama model name (managed by Ollama); =post_timeout=
+  is clamped to 1–120 seconds and defaults to 15.
 - =net_enabled=1= turns on the local Wi-Fi link; =net_port= is its TCP port
   (default 8787, clamped to 1024–65535); =net_token= is the access token
   generated by Settings when the link is first enabled. Changing the token
@@ -408,9 +500,14 @@ Other files:
 - =~/.config/smersh/vocab.txt= — whisper prompt.
 - =~/.config/smersh/replacements= — post-recognition replacements.
 - =~/.local/share/smersh/history.jsonl= — dictation history.
+- =~/.local/share/smersh/models/llm/= — downloaded Qwen3.5 GGUF models
+  (light/smart), excluded from backups.
 
 The engine also honours =SMERSH_LANG=, =SMERSH_MODEL=, =SMERSH_WHISPER=, and
-=SMERSH_CONFIG=.
+=SMERSH_CONFIG=. Test-only post-processing overrides: =SMERSH_POST_HELPER=
+(helper path), =SMERSH_LLAMA_BIN= (llama.cpp binary), =SMERSH_LLM_MODEL_DIR=
+(model directory), =SMERSH_OLLAMA_URL= (loopback Ollama base URL), and
+=SMERSH_CURL_BIN= (curl binary).
 
 * Autostart
 For the prebuilt app, add Smersh under *System Settings → General → Login

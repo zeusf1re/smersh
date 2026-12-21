@@ -10,6 +10,7 @@ enum SelectionAction: String {
     case lowercase
     case markdown
     case copyPlain
+    case rewrite
 }
 
 @MainActor
@@ -17,9 +18,28 @@ final class SelectionService {
     static let shared = SelectionService()
 
     private let pasteboard = NSPasteboard.general
+    private var rewriteHUD: RewriteProgressHUD?
+    private var rewriteToken: TextRewriteCancellationToken?
+    private var rewriteRequestID: UUID?
 
     struct Snapshot {
         var items: [[NSPasteboard.PasteboardType: Data]]
+    }
+
+    struct SelectionCapture {
+        enum Source {
+            case accessibility
+            case menuCopy
+            case commandC
+            case clipboard
+        }
+
+        let text: String
+        let source: Source
+        let target: NSRunningApplication?
+        let targetPid: pid_t?
+        let focusedElement: AXUIElement?
+        let focusedWindow: AXUIElement?
     }
 
     private init() {}
@@ -67,15 +87,59 @@ final class SelectionService {
         }
     }
 
-    private func selectedTextFromAccessibility() -> String? {
+    private func focusedElement(inPid pid: pid_t?) -> AXUIElement? {
+        if let pid {
+            let app = AXUIElementCreateApplication(pid)
+            var focusedValue: CFTypeRef?
+            if AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute as CFString,
+                                             &focusedValue) == .success,
+               let focusedValue,
+               CFGetTypeID(focusedValue) == AXUIElementGetTypeID() {
+                return (focusedValue as! AXUIElement)
+            }
+        }
         let system = AXUIElementCreateSystemWide()
         var focusedValue: CFTypeRef?
         guard AXUIElementCopyAttributeValue(system, kAXFocusedUIElementAttribute as CFString,
                                             &focusedValue) == .success,
-              let focused = focusedValue else {
+              let focusedValue,
+              CFGetTypeID(focusedValue) == AXUIElementGetTypeID() else {
             return nil
         }
-        var element = focused as! AXUIElement
+        return (focusedValue as! AXUIElement)
+    }
+
+    private func focusedWindow(inPid pid: pid_t?) -> AXUIElement? {
+        if let pid {
+            let app = AXUIElementCreateApplication(pid)
+            var windowValue: CFTypeRef?
+            if AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute as CFString,
+                                             &windowValue) == .success,
+               let windowValue,
+               CFGetTypeID(windowValue) == AXUIElementGetTypeID() {
+                return (windowValue as! AXUIElement)
+            }
+        }
+        if let element = focusedElement(inPid: pid) {
+            var windowValue: CFTypeRef?
+            if AXUIElementCopyAttributeValue(element, kAXWindowAttribute as CFString,
+                                             &windowValue) == .success,
+               let windowValue,
+               CFGetTypeID(windowValue) == AXUIElementGetTypeID() {
+                return (windowValue as! AXUIElement)
+            }
+        }
+        return nil
+    }
+
+    private func selectedTextFromAccessibility(
+        targetPid: pid_t?
+    ) -> (text: String, focusedElement: AXUIElement?, focusedWindow: AXUIElement?)? {
+        guard let focused = focusedElement(inPid: targetPid) else {
+            return nil
+        }
+        let window = focusedWindow(inPid: targetPid)
+        var element = focused
         // Web views and embedded editors often expose the selection on an
         // ancestor (web area) rather than on the focused element itself.
         for _ in 0..<8 {
@@ -84,15 +148,16 @@ final class SelectionService {
                                              &selectedValue) == .success,
                let text = selectedValue as? String,
                !text.isEmpty {
-                return text
+                return (text, focused, window)
             }
             var parentValue: CFTypeRef?
             guard AXUIElementCopyAttributeValue(element, kAXParentAttribute as CFString,
                                                 &parentValue) == .success,
-                  let parent = parentValue else {
+                  let parentValue,
+                  CFGetTypeID(parentValue) == AXUIElementGetTypeID() else {
                 break
             }
-            element = parent as! AXUIElement
+            element = parentValue as! AXUIElement
         }
         return nil
     }
@@ -104,9 +169,19 @@ final class SelectionService {
     }
 
     func selectedText(target: NSRunningApplication?,
-                      completion: @escaping (String?) -> Void) {
-        if let text = selectedTextFromAccessibility() {
-            completion(text)
+                      completion: @escaping (SelectionCapture?) -> Void) {
+        let targetPid = target?.processIdentifier
+        let initialFocus = focusedElement(inPid: targetPid)
+        let initialWindow = focusedWindow(inPid: targetPid)
+        if let result = selectedTextFromAccessibility(targetPid: targetPid) {
+            completion(SelectionCapture(
+                text: result.text,
+                source: .accessibility,
+                target: target,
+                targetPid: targetPid,
+                focusedElement: initialFocus ?? result.focusedElement,
+                focusedWindow: initialWindow ?? result.focusedWindow
+            ))
             return
         }
         guard AXIsProcessTrusted() else {
@@ -123,23 +198,50 @@ final class SelectionService {
                 pollClipboard(before: before, saved: saved,
                               deadline: Date().addingTimeInterval(0.45)) { [weak self] text in
                     if let text, !text.isEmpty {
-                        completion(text)
+                        completion(SelectionCapture(
+                            text: text,
+                            source: .menuCopy,
+                            target: target,
+                            targetPid: targetPid,
+                            focusedElement: initialFocus,
+                            focusedWindow: initialWindow
+                        ))
                     } else {
-                        self?.copyWithCommandC(completion: completion)
+                        self?.copyWithCommandC(target: target, targetPid: targetPid,
+                                               focusedElement: initialFocus,
+                                               focusedWindow: initialWindow,
+                                               completion: completion)
                     }
                 }
                 return
             }
         }
-        copyWithCommandC(completion: completion)
+        copyWithCommandC(target: target, targetPid: targetPid,
+                         focusedElement: initialFocus, focusedWindow: initialWindow,
+                         completion: completion)
     }
 
-    private func copyWithCommandC(completion: @escaping (String?) -> Void) {
+    private func copyWithCommandC(target: NSRunningApplication?, targetPid: pid_t?,
+                                  focusedElement: AXUIElement?, focusedWindow: AXUIElement?,
+                                  completion: @escaping (SelectionCapture?) -> Void) {
         let saved = snapshot()
         let before = pasteboard.changeCount
         sendKey(8, flags: .maskCommand) /* C */
         pollClipboard(before: before, saved: saved,
-                      deadline: Date().addingTimeInterval(1.0), completion: completion)
+                      deadline: Date().addingTimeInterval(1.0)) { text in
+            guard let text, !text.isEmpty else {
+                completion(nil)
+                return
+            }
+            completion(SelectionCapture(
+                text: text,
+                source: .commandC,
+                target: target,
+                targetPid: targetPid,
+                focusedElement: focusedElement,
+                focusedWindow: focusedWindow
+            ))
+        }
     }
 
     private func copyMenuItemTitles() -> Set<String> {
@@ -249,48 +351,265 @@ final class SelectionService {
     }
 
     func perform(_ action: SelectionAction, target: NSRunningApplication?) {
+        cancelActiveRewrite()
+        if action == .rewrite && AppModel.shared.config.postEnabled == 0 {
+            showPostprocessingDisabledAlert()
+            return
+        }
         activateAndWait(target) {
-            self.selectedText(target: target) { text in
-                guard let text, !text.isEmpty else {
-                    self.handleCaptureFailure(action: action)
+            self.selectedText(target: target) { capture in
+                guard let capture, !capture.text.isEmpty else {
+                    self.handleCaptureFailure(action: action, target: target)
                     return
                 }
-                self.apply(action, to: text, target: target, clipboardOnly: false)
+                self.apply(action, to: capture, clipboardOnly: false)
             }
         }
     }
 
-    private func apply(_ action: SelectionAction, to text: String,
-                       target: NSRunningApplication?, clipboardOnly: Bool) {
+    private func apply(_ action: SelectionAction, to capture: SelectionCapture,
+                       clipboardOnly: Bool) {
+        let text = capture.text
+        let targetPid = capture.targetPid
         switch action {
         case .readAloud:
             say(text)
         case .clean:
             let result = text.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
-            finish(result, clipboardOnly: clipboardOnly)
+            finish(result, clipboardOnly: clipboardOnly, targetPid: targetPid)
         case .uppercase:
-            finish(text.uppercased(), clipboardOnly: clipboardOnly)
+            finish(text.uppercased(), clipboardOnly: clipboardOnly, targetPid: targetPid)
         case .lowercase:
-            finish(text.lowercased(), clipboardOnly: clipboardOnly)
+            finish(text.lowercased(), clipboardOnly: clipboardOnly, targetPid: targetPid)
         case .markdown:
-            finish("```\n\(text)\n```", clipboardOnly: clipboardOnly)
+            finish("```\n\(text)\n```", clipboardOnly: clipboardOnly, targetPid: targetPid)
         case .copyPlain:
             pasteboard.clearContents()
             pasteboard.setString(text, forType: .string)
+        case .rewrite:
+            startRewrite(capture, clipboardOnly: clipboardOnly)
         }
     }
 
-    private func finish(_ result: String, clipboardOnly: Bool) {
+    // MARK: - Rewrite selection (optional local post-processing)
+
+    private func startRewrite(_ capture: SelectionCapture, clipboardOnly: Bool) {
+        let model = AppModel.shared
+        let config = TextRewriteConfig(
+            enabled: model.config.postEnabled != 0,
+            provider: model.config.postProvider,
+            model: model.config.postModel,
+            lang: model.config.lang,
+            ollamaModel: model.config.postOllamaModel,
+            timeoutSeconds: model.config.postTimeout
+        )
+        guard config.enabled else {
+            showPostprocessingDisabledAlert()
+            return
+        }
+
+        // Never let an old rewrite race this request.
+        cancelActiveRewrite()
+        let token = TextRewriteCancellationToken()
+        let requestID = UUID()
+        rewriteRequestID = requestID
+        rewriteToken = token
+        showRewriteHUD { [weak self] in
+            self?.cancelActiveRewrite()
+        }
+
+        let input = capture.text
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let result: Result<String, Error>
+            do {
+                result = .success(try TextRewrite.run(input: input, config: config,
+                                                      cancellation: token))
+            } catch {
+                result = .failure(error)
+            }
+            DispatchQueue.main.async {
+                guard let self, self.rewriteRequestID == requestID else { return }
+                self.rewriteRequestID = nil
+                self.rewriteToken = nil
+                self.closeRewriteHUD()
+                self.finishRewrite(result, capture: capture, clipboardOnly: clipboardOnly)
+            }
+        }
+    }
+
+    private func finishRewrite(_ result: Result<String, Error>, capture: SelectionCapture,
+                               clipboardOnly: Bool) {
+        switch result {
+        case .success(let rewritten):
+            if rewritten == capture.text {
+                return
+            }
+            if clipboardOnly {
+                finish(rewritten, clipboardOnly: true, targetPid: nil)
+                return
+            }
+            guard let target = capture.target, let targetPid = capture.targetPid,
+                  !target.isTerminated,
+                  target.processIdentifier == targetPid else {
+                copyResultAndExplainTargetChanged(rewritten)
+                return
+            }
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == targetPid else {
+                copyResultAndExplainTargetChanged(rewritten)
+                return
+            }
+            guard selectionStillMatches(capture) else {
+                copyResultAndExplainSelectionChanged(rewritten)
+                return
+            }
+            activateAndWait(target) {
+                self.replaceSelection(with: rewritten, targetPid: targetPid)
+            }
+        case .failure(let error):
+            if let rewriteError = error as? TextRewriteError, rewriteError == .cancelled {
+                return
+            }
+            showAlert(rewriteErrorMessage(error))
+        }
+    }
+
+    private func selectionStillMatches(_ capture: SelectionCapture) -> Bool {
+        guard let target = capture.target, let targetPid = capture.targetPid,
+              !target.isTerminated,
+              target.processIdentifier == targetPid,
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == targetPid else {
+            return false
+        }
+        switch capture.source {
+        case .accessibility:
+            guard let current = selectedTextFromAccessibility(targetPid: targetPid),
+                  current.text == capture.text else {
+                return false
+            }
+            if let captured = capture.focusedElement {
+                guard let now = current.focusedElement, CFEqual(captured, now) else {
+                    return false
+                }
+            }
+            if let captured = capture.focusedWindow {
+                guard let now = current.focusedWindow ?? focusedWindow(inPid: targetPid),
+                      CFEqual(captured, now) else {
+                    return false
+                }
+            }
+            return true
+        case .menuCopy, .commandC:
+            // No AX selected-text confirmation: confirm the captured focused
+            // AX element/window when the app exposes it. Otherwise do not paste.
+            guard capture.focusedElement != nil || capture.focusedWindow != nil else {
+                return false
+            }
+            if let captured = capture.focusedElement {
+                guard let now = focusedElement(inPid: targetPid),
+                      CFEqual(captured, now) else {
+                    return false
+                }
+            }
+            if let captured = capture.focusedWindow {
+                guard let now = focusedWindow(inPid: targetPid),
+                      CFEqual(captured, now) else {
+                    return false
+                }
+            }
+            return true
+        case .clipboard:
+            return false
+        }
+    }
+
+    private func copyResultAndExplainTargetChanged(_ result: String) {
+        copyResult(result, message: AppModel.shared.t("Целевое приложение изменилось. Результат скопирован в буфер обмена."))
+    }
+
+    private func copyResultAndExplainSelectionChanged(_ result: String) {
+        copyResult(result, message: AppModel.shared.t("Выделение изменилось или не удалось его подтвердить. Результат скопирован в буфер обмена."))
+    }
+
+    private func copyResult(_ result: String, message: String) {
+        pasteboard.clearContents()
+        pasteboard.setString(result, forType: .string)
+        showAlert(message)
+    }
+
+    /// Cancels any active rewrite and synchronously terminates its helper
+    /// process group and temp directory. Called before new actions, palette
+    /// opening, dictation start and application shutdown.
+    func cancelActiveRewrite() {
+        rewriteToken?.cancel()
+        rewriteRequestID = nil
+        rewriteToken = nil
+        closeRewriteHUD()
+        TextRewrite.cancelActiveRuns()
+    }
+
+    private func showRewriteHUD(onCancel: @escaping () -> Void) {
+        closeRewriteHUD()
+        let hud = RewriteProgressHUD(message: AppModel.shared.t("Переписываю…"),
+                                     cancelTitle: AppModel.shared.t("Отмена"),
+                                     onCancel: onCancel)
+        rewriteHUD = hud
+        hud.show()
+    }
+
+    private func closeRewriteHUD() {
+        rewriteHUD?.close()
+        rewriteHUD = nil
+    }
+
+    private func showPostprocessingDisabledAlert() {
+        showAlert(AppModel.shared.t("Для переписывания включите «Улучшать текст после распознавания» в настройках постобработки."))
+    }
+
+    private func rewriteErrorMessage(_ error: Error) -> String {
+        switch error as? TextRewriteError {
+        case .disabled:
+            return AppModel.shared.t("Для переписывания включите «Улучшать текст после распознавания» в настройках постобработки.")
+        case .helperMissing:
+            return AppModel.shared.t("Не найден вспомогательный процесс постобработки (smersh-llm). Выделение не изменено.")
+        case .tempFailed:
+            return AppModel.shared.t("Не удалось создать временные файлы для переписывания. Выделение не изменено.")
+        case .launchFailed:
+            return AppModel.shared.t("Не удалось запустить переписывание. Выделение не изменено.")
+        case .timeout:
+            return AppModel.shared.t("Переписывание заняло слишком много времени. Выделение не изменено.")
+        case .helperFailed(let code):
+            switch TextRewriteHelperExit(code: code) {
+            case .invalidArguments:
+                return AppModel.shared.t("Вспомогательный процесс постобработки получил некорректные аргументы. Выделение не изменено.")
+            case .inputUnreadable:
+                return AppModel.shared.t("Не удалось прочитать исходный текст для переписывания. Выделение не изменено.")
+            case .postprocessingFailed:
+                return AppModel.shared.t("Постобработка не удалась. Выделение не изменено.")
+            case .outputWriteFailed:
+                return AppModel.shared.t("Не удалось записать результат переписывания. Выделение не изменено.")
+            case .other(let other):
+                return String(format: AppModel.shared.t("Не удалось переписать текст (код %d). Выделение не изменено."), other)
+            }
+        case .readFailed:
+            return AppModel.shared.t("Не удалось прочитать результат переписывания. Выделение не изменено.")
+        case .emptyOutput:
+            return AppModel.shared.t("Постобработка вернула пустой текст. Выделение не изменено.")
+        case .cancelled, .none:
+            return AppModel.shared.t("Не удалось переписать текст. Выделение не изменено.")
+        }
+    }
+
+    private func finish(_ result: String, clipboardOnly: Bool, targetPid: pid_t?) {
         if clipboardOnly {
             pasteboard.clearContents()
             pasteboard.setString(result, forType: .string)
             showAlert(AppModel.shared.t("Результат скопирован в буфер обмена."))
         } else {
-            replaceSelection(with: result)
+            replaceSelection(with: result, targetPid: targetPid)
         }
     }
 
-    private func handleCaptureFailure(action: SelectionAction) {
+    private func handleCaptureFailure(action: SelectionAction, target: NSRunningApplication?) {
         let clipboardText = pasteboard.string(forType: .string)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let alert = NSAlert()
@@ -309,14 +628,34 @@ final class SelectionService {
         let response = alert.runModal()
         if useClipboard, response == .alertFirstButtonReturn,
            let text = clipboardText, !text.isEmpty {
-            apply(action, to: text, target: nil, clipboardOnly: true)
+            let capture = SelectionCapture(
+                text: text,
+                source: .clipboard,
+                target: target,
+                targetPid: target?.processIdentifier,
+                focusedElement: nil,
+                focusedWindow: nil
+            )
+            apply(action, to: capture, clipboardOnly: true)
         }
     }
 
-    private func replaceSelection(with text: String) {
+    private func replaceSelection(with text: String, targetPid: pid_t?) {
+        if let targetPid,
+           NSWorkspace.shared.frontmostApplication?.processIdentifier != targetPid {
+            copyResultAndExplainTargetChanged(text)
+            return
+        }
         let saved = snapshot()
         pasteboard.clearContents()
         pasteboard.setString(text, forType: .string)
+        // Re-check immediately before Cmd+V: focus may have changed since the
+        // verification/activation (TOCTOU).
+        if let targetPid,
+           NSWorkspace.shared.frontmostApplication?.processIdentifier != targetPid {
+            copyResultAndExplainTargetChanged(text)
+            return
+        }
         sendKey(9, flags: .maskCommand) /* V */
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
             self.restore(saved)
@@ -369,7 +708,7 @@ final class PalettePanel: NSPanel {
             return
         }
         if let chars = event.charactersIgnoringModifiers, let number = Int(chars),
-           number >= 1 && number <= 6 {
+           number >= 1 && number <= 9 {
             onKey?(UInt16(number), chars)
             return
         }
@@ -378,6 +717,159 @@ final class PalettePanel: NSPanel {
 
     override func cancelOperation(_ sender: Any?) {
         onKey?(53, nil)
+    }
+}
+
+final class HUDCancelButton: NSButton {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        true
+    }
+}
+
+final class RewriteProgressPanel: NSPanel {
+    var onCancel: (() -> Void)?
+
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode == 53 {
+            onCancel?()
+            return
+        }
+        super.keyDown(with: event)
+    }
+
+    override func cancelOperation(_ sender: Any?) {
+        onCancel?()
+    }
+
+    override func close() {
+        onCancel?()
+        super.close()
+    }
+}
+
+final class RewriteProgressHUD {
+    private let panel: RewriteProgressPanel
+    private var onCancel: (() -> Void)?
+    private var globalEscMonitor: Any?
+    private var localEscMonitor: Any?
+
+    init(message: String, cancelTitle: String, onCancel: @escaping () -> Void) {
+        self.onCancel = onCancel
+        let width: CGFloat = 250
+        let height: CGFloat = 56
+        let panel = RewriteProgressPanel(
+            contentRect: NSRect(x: 0, y: 0, width: width, height: height),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        self.panel = panel
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.level = .floating
+        panel.isFloatingPanel = true
+        panel.hidesOnDeactivate = false
+        panel.isReleasedWhenClosed = false
+        panel.collectionBehavior = [.canJoinAllSpaces, .transient]
+        panel.animationBehavior = .none
+
+        let effect = NSVisualEffectView(frame: NSRect(x: 0, y: 0, width: width, height: height))
+        effect.material = .popover
+        effect.blendingMode = .behindWindow
+        effect.state = .active
+        effect.wantsLayer = true
+        effect.layer?.cornerRadius = 11
+        effect.layer?.masksToBounds = true
+        effect.layer?.borderWidth = 0.5
+        effect.layer?.borderColor = NSColor.labelColor.withAlphaComponent(0.12).cgColor
+
+        let spinner = NSProgressIndicator()
+        spinner.style = .spinning
+        spinner.controlSize = .small
+        spinner.isIndeterminate = true
+        spinner.translatesAutoresizingMaskIntoConstraints = false
+        spinner.startAnimation(nil)
+
+        let label = NSTextField(labelWithString: message)
+        label.font = .systemFont(ofSize: 13, weight: .regular)
+        label.textColor = .labelColor
+        label.lineBreakMode = .byTruncatingTail
+        label.usesSingleLineMode = true
+        label.translatesAutoresizingMaskIntoConstraints = false
+
+        let cancel = HUDCancelButton(title: cancelTitle, target: self,
+                                     action: #selector(cancelPressed))
+        cancel.bezelStyle = .rounded
+        cancel.controlSize = .small
+        cancel.font = .systemFont(ofSize: 12)
+        cancel.translatesAutoresizingMaskIntoConstraints = false
+
+        effect.addSubview(spinner)
+        effect.addSubview(label)
+        effect.addSubview(cancel)
+        NSLayoutConstraint.activate([
+            spinner.leadingAnchor.constraint(equalTo: effect.leadingAnchor, constant: 14),
+            spinner.centerYAnchor.constraint(equalTo: effect.centerYAnchor),
+            label.leadingAnchor.constraint(equalTo: spinner.trailingAnchor, constant: 8),
+            label.centerYAnchor.constraint(equalTo: effect.centerYAnchor),
+            label.trailingAnchor.constraint(lessThanOrEqualTo: cancel.leadingAnchor, constant: -8),
+            cancel.trailingAnchor.constraint(equalTo: effect.trailingAnchor, constant: -12),
+            cancel.centerYAnchor.constraint(equalTo: effect.centerYAnchor),
+        ])
+        panel.contentView = effect
+        panel.onCancel = { [weak self] in self?.cancelPressed() }
+    }
+
+    func show() {
+        position()
+        panel.orderFrontRegardless()
+        globalEscMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            if event.keyCode == 53 {
+                DispatchQueue.main.async { self?.cancelPressed() }
+            }
+        }
+        localEscMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            if event.keyCode == 53, let self {
+                self.cancelPressed()
+                return nil
+            }
+            return event
+        }
+    }
+
+    @objc private func cancelPressed() {
+        let handler = onCancel
+        onCancel = nil
+        handler?()
+    }
+
+    func close() {
+        onCancel = nil
+        panel.onCancel = nil
+        if let globalEscMonitor { NSEvent.removeMonitor(globalEscMonitor) }
+        if let localEscMonitor { NSEvent.removeMonitor(localEscMonitor) }
+        globalEscMonitor = nil
+        localEscMonitor = nil
+        panel.orderOut(nil)
+    }
+
+    private func position() {
+        let mouse = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? NSScreen.main
+        let size = panel.frame.size
+        var x = mouse.x + 12
+        var y = mouse.y - size.height - 12
+        if let frame = screen?.visibleFrame {
+            if x + size.width > frame.maxX { x = frame.maxX - size.width - 8 }
+            if x < frame.minX { x = frame.minX + 8 }
+            if y < frame.minY { y = mouse.y + 12 }
+            if y + size.height > frame.maxY { y = frame.maxY - size.height - 8 }
+        }
+        panel.setFrameOrigin(NSPoint(x: x, y: y))
     }
 }
 
@@ -525,9 +1017,11 @@ final class SelectionPalette: NSObject {
         ("нижний регистр", .lowercase),
         ("Обернуть в Markdown", .markdown),
         ("Скопировать как текст", .copyPlain),
+        ("Переписать выделенное", .rewrite),
     ]
 
     func show() {
+        SelectionService.shared.cancelActiveRewrite()
         guard AXIsProcessTrusted() else {
             SelectionService.shared.showAccessibilityRequired()
             return
