@@ -207,6 +207,13 @@ else
     bad "post-processing tests failed"
 fi
 
+echo "== llm model manager =="
+if bash "$ROOT/scripts/test-model-manager.sh"; then
+    ok "model manager tests passed"
+else
+    bad "model manager tests failed"
+fi
+
 echo "== idle process =="
 pkill -f "^${GUI}( |$)" >/dev/null 2>&1 || true
 pkill -f "^${DAEMON}( |$)" >/dev/null 2>&1 || true

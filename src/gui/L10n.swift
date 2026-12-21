@@ -59,8 +59,70 @@ enum L10n {
 
         "Постобработка": "Post-processing",
         "Улучшать текст после распознавания": "Improve text after recognition",
-        "Опционально: убрать филлеры и лишние пробелы в распознанном тексте. Работает локально, без облака; по умолчанию выключено.":
-            "Optional: clean fillers and extra whitespace after recognition. Runs locally with no cloud; off by default.",
+        "Провайдер": "Provider",
+        "Правила (без модели)": "Rules (no model)",
+        "Локальная модель": "Local model",
+        "Лёгкая (~1,3 ГБ)": "Light (~1.3 GB)",
+        "Умная (~5,7 ГБ)": "Smart (~5.7 GB)",
+        "Модель скачана": "Model downloaded",
+        "Модель не скачана — при включённой постобработке будет использована очистка по правилам":
+            "Model not downloaded — rule-based cleanup will be used when post-processing is on",
+        "Модель загружается: %d%%": "Downloading model: %d%%",
+        "Проверка модели…": "Verifying model…",
+        "Управление моделями…": "Manage models…",
+        "Без модели: очистка по правилам убирает очевидные слова-паразиты и лишние пробелы офлайн, без загрузки моделей.":
+            "No model needed: rule-based cleanup removes obvious filler words and extra whitespace offline, without downloading models.",
+        "Умная модель (9B) может работать медленно или не запуститься на Mac с 8 ГБ ОЗУ. Лёгкая модель (2B) стабильнее.":
+            "The Smart (9B) model may run slowly or fail to start on a Mac with 8 GB RAM. The Light (2B) model is more stable.",
+        "Опционально: убрать филлеры и лишние пробелы после распознавания. По умолчанию выключено; работает локально, без облака. Можно использовать правила без модели или скачать локальную LLM-модель.":
+            "Optional: remove fillers and extra whitespace after recognition. Off by default; runs locally with no cloud. You can use rules without a model or download a local LLM model.",
+
+        "Модели постобработки": "Post-processing models",
+        "Модели скачиваются локально в ~/.local/share/smersh/models/llm/ и работают офлайн. Автоматической загрузки нет — только по кнопке.":
+            "Models are downloaded locally to ~/.local/share/smersh/models/llm/ and work offline. There is no automatic download — only when you click Download.",
+        "Лёгкая модель (2B)": "Light model (2B)",
+        "Умная модель (9B)": "Smart model (9B)",
+        "~1,3 ГБ": "~1.3 GB",
+        "~5,7 ГБ": "~5.7 GB",
+        "Не скачана": "Not downloaded",
+        "Скачана": "Downloaded",
+        "Загрузка: %d%%": "Downloading: %d%%",
+        "Проверка SHA-256…": "Verifying SHA-256…",
+        "Скачать": "Download",
+        "Лицензия: Apache-2.0": "License: Apache-2.0",
+        "Требуется: %@ (включая запас 200 МБ)":
+            "Required: %@ (including 200 MB headroom)",
+        "Свободно на диске: %@": "Free disk space: %@",
+        "Модели Qwen3.5 от unsloth распространяются по лицензии Apache-2.0. Скачивание идёт напрямую с Hugging Face.":
+            "Qwen3.5 models from unsloth are distributed under the Apache-2.0 license. Downloads come directly from Hugging Face.",
+        "Умная модель (9B) требует больше ОЗУ: на Mac с 8 ГБ памяти она может работать медленно или не запуститься.":
+            "The Smart (9B) model needs more RAM: on a Mac with 8 GB it may run slowly or fail to start.",
+        "Скачать умную модель (9B) на Mac с 8 ГБ ОЗУ?":
+            "Download the Smart (9B) model on an 8 GB Mac?",
+        "Умной модели может не хватить памяти: возможны подтормаживания или отказ запуска. Лёгкая модель (2B) работает стабильнее. Продолжить?":
+            "The Smart model may not fit in memory: slowdowns or launch failures are possible. The Light (2B) model is more stable. Continue?",
+        "Продолжить": "Continue",
+        "Недостаточно места на диске: нужно %@, доступно %@.":
+            "Not enough disk space: need %@, available %@.",
+        "Не удалось определить свободное место на диске.":
+            "Could not determine free disk space.",
+        "Ошибка загрузки: %@": "Download error: %@",
+        "Проверка модели не пройдена (размер или SHA-256 не совпали). Частичный файл удалён.":
+            "Model verification failed (size or SHA-256 mismatch). The partial file was removed.",
+        "Не удалось удалить модель: %@": "Could not delete the model: %@",
+        "Ошибка файла модели: %@": "Model file error: %@",
+        "Не удалось скачать модель (HTTP %d). Повторите попытку позже.":
+            "Could not download the model (HTTP %d). Try again later.",
+        "Свободное место: неизвестно": "Free disk space: unknown",
+        "Дождитесь завершения текущей загрузки или проверки другой модели.":
+            "Wait for the current download or verification to finish.",
+        "Удалить модель": "Delete model",
+        "Удалить модель «%@»?": "Delete model “%@”?",
+        "Скачанный файл модели будет удалён с диска. Для использования модели её придётся скачать снова.":
+            "The downloaded model file will be deleted from disk. You will need to download it again to use it.",
+        "Ollama (недоступно в этой версии)": "Ollama (unavailable in this version)",
+        "Провайдер Ollama пока недоступен: используется очистка по правилам.":
+            "The Ollama provider is not available yet: rule-based cleanup is used instead.",
 
         "Разрешения": "Permissions",
         "Микрофон": "Microphone",

@@ -5,6 +5,7 @@ struct SettingsView: View {
     @ObservedObject var model: AppModel
     @StateObject private var recorder = HotkeyRecorder()
     @ObservedObject private var localServer = LocalServer.shared
+    @ObservedObject private var llmModels = LLMModelsModel.shared
 
     private var pasteBinding: Binding<Bool> {
         Binding(
@@ -63,7 +64,45 @@ struct SettingsView: View {
 
             Section(model.t("Постобработка")) {
                 Toggle(model.t("Улучшать текст после распознавания"), isOn: postEnabledBinding)
-                Text(model.t("Опционально: убрать филлеры и лишние пробелы в распознанном тексте. Работает локально, без облака; по умолчанию выключено."))
+                Picker(model.t("Провайдер"), selection: $model.config.postProvider) {
+                    Text(model.t("Правила (без модели)")).tag("rules")
+                    Text(model.t("Локальная модель")).tag("llama")
+                    if model.config.postProvider == "ollama" {
+                        Text(model.t("Ollama (недоступно в этой версии)")).tag("ollama")
+                    }
+                }
+                .disabled(model.config.postEnabled == 0)
+
+                if model.config.postProvider == "llama" {
+                    Picker(model.t("Модель"), selection: $model.config.postModel) {
+                        Text(model.t("Лёгкая (~1,3 ГБ)")).tag("light")
+                        Text(model.t("Умная (~5,7 ГБ)")).tag("smart")
+                    }
+                    .disabled(model.config.postEnabled == 0)
+
+                    Text(llmModels.status(for: selectedLLMPreset).settingsText(model: model))
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    if model.config.postModel == "smart" &&
+                        LLMModelStore.needsLowRAMWarning(physicalMemoryBytes: ProcessInfo.processInfo.physicalMemory) {
+                        Label(model.t("Умная модель (9B) может работать медленно или не запуститься на Mac с 8 ГБ ОЗУ. Лёгкая модель (2B) стабильнее."),
+                              systemImage: "exclamationmark.triangle")
+                            .font(.footnote)
+                            .foregroundStyle(.orange)
+                    }
+                } else if model.config.postProvider == "ollama" {
+                    Text(model.t("Провайдер Ollama пока недоступен: используется очистка по правилам."))
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text(model.t("Без модели: очистка по правилам убирает очевидные слова-паразиты и лишние пробелы офлайн, без загрузки моделей."))
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                Button(model.t("Управление моделями…")) {
+                    model.showLLMModelsWindow()
+                }
+                Text(model.t("Опционально: убрать филлеры и лишние пробелы после распознавания. По умолчанию выключено; работает локально, без облака. Можно использовать правила без модели или скачать локальную LLM-модель."))
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
@@ -292,6 +331,7 @@ struct SettingsView: View {
         }
         .onAppear {
             model.requestMicrophoneIfNeeded()
+            llmModels.refresh()
             if localServer.state == .running {
                 localServer.refreshAddresses()
             }
@@ -325,6 +365,10 @@ struct SettingsView: View {
                 }
             }
         }
+    }
+
+    private var selectedLLMPreset: LLMModelPreset {
+        LLMModelCatalog.preset(withID: model.config.postModel) ?? LLMModelCatalog.light
     }
 
     private var linkStatusText: String {

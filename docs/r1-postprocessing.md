@@ -65,7 +65,8 @@ Test-only overrides (not in settings UI): `SMERSH_POST_HELPER`,
 ## Model presets and storage
 
 Models live outside the signed bundle in
-`~/.local/share/smersh/models/llm/` (excluded from backups if feasible).
+`~/.local/share/smersh/models/llm/` (the directory is marked excluded from
+Time Machine/iCloud backups when created).
 
 | Preset | Model | Size (bytes) | SHA-256 | License |
 |---|---|---:|---|---|

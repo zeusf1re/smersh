@@ -207,6 +207,10 @@ final class AppModel: ObservableObject {
         L10n.t(russian, config.uiLang)
     }
 
+    func formatBytes(_ bytes: Int64) -> String {
+        LLMModelStore.formatBytes(bytes, uiLang: config.uiLang)
+    }
+
     private init() {}
 
     func start() {
@@ -593,6 +597,10 @@ final class AppModel: ObservableObject {
         VocabularyWindowController.shared.show()
     }
 
+    func showLLMModelsWindow() {
+        LLMModelsWindowController.shared.show()
+    }
+
     func showHistoryWindow() {
         HistoryWindowController.shared.show()
     }
@@ -667,6 +675,11 @@ final class AppModel: ObservableObject {
         let postState = config.postEnabled != 0 ? "on" : "off"
         let ollamaModel = config.postOllamaModel.isEmpty ? "(none)" : config.postOllamaModel
         lines.append("Post-processing: \(postState) (provider=\(config.postProvider), model=\(config.postModel), ollama_model=\(ollamaModel), timeout=\(config.postTimeout)s)")
+        let llmModelsDir = LLMModelStore.modelDirectory()
+        let lightInstalled = LLMModelStore.isInstalled(LLMModelCatalog.light, in: llmModelsDir)
+        let smartInstalled = LLMModelStore.isInstalled(LLMModelCatalog.smart, in: llmModelsDir)
+        lines.append("LLM models dir: \(llmModelsDir.path)")
+        lines.append("LLM models installed: light=\(lightInstalled ? "installed" : "missing"), smart=\(smartInstalled ? "installed" : "missing")")
         if let hotkeyError { lines.append("Hotkey error: \(hotkeyError)") }
         if let lastError { lines.append("Last error: \(lastError)") }
         lines.append("--- log tail ---")
