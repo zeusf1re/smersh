@@ -1,4 +1,5 @@
 import AppKit
+import Foundation
 import SwiftUI
 
 struct SettingsView: View {
@@ -6,6 +7,7 @@ struct SettingsView: View {
     @StateObject private var recorder = HotkeyRecorder()
     @ObservedObject private var localServer = LocalServer.shared
     @ObservedObject private var llmModels = LLMModelsModel.shared
+    @StateObject private var ollamaModel = OllamaSettingsModel()
 
     private var pasteBinding: Binding<Bool> {
         Binding(
@@ -67,9 +69,7 @@ struct SettingsView: View {
                 Picker(model.t("Провайдер"), selection: $model.config.postProvider) {
                     Text(model.t("Правила (без модели)")).tag("rules")
                     Text(model.t("Локальная модель")).tag("llama")
-                    if model.config.postProvider == "ollama" {
-                        Text(model.t("Ollama (недоступно в этой версии)")).tag("ollama")
-                    }
+                    Text("Ollama").tag("ollama")
                 }
                 .disabled(model.config.postEnabled == 0)
 
@@ -91,16 +91,16 @@ struct SettingsView: View {
                             .foregroundStyle(.orange)
                     }
                 } else if model.config.postProvider == "ollama" {
-                    Text(model.t("Провайдер Ollama пока недоступен: используется очистка по правилам."))
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+                    ollamaSettingsSection
                 } else {
                     Text(model.t("Без модели: очистка по правилам убирает очевидные слова-паразиты и лишние пробелы офлайн, без загрузки моделей."))
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
-                Button(model.t("Управление моделями…")) {
-                    model.showLLMModelsWindow()
+                if model.config.postProvider != "ollama" {
+                    Button(model.t("Управление моделями…")) {
+                        model.showLLMModelsWindow()
+                    }
                 }
                 Text(model.t("Опционально: убрать филлеры и лишние пробелы после распознавания. По умолчанию выключено; работает локально, без облака. Можно использовать правила без модели или скачать локальную LLM-модель."))
                     .font(.footnote)
@@ -329,14 +329,35 @@ struct SettingsView: View {
         .onChange(of: model.config) { _, _ in
             model.applyConfig()
         }
+        .onChange(of: model.config.postProvider) { _, newProvider in
+            if OllamaSettingsPolicy.shouldInspect(enabled: model.config.postEnabled != 0,
+                                                 provider: newProvider) {
+                ollamaModel.refresh()
+            } else {
+                ollamaModel.cancel()
+            }
+        }
+        .onChange(of: model.config.postEnabled) { _, newEnabled in
+            if OllamaSettingsPolicy.shouldInspect(enabled: newEnabled != 0,
+                                                 provider: model.config.postProvider) {
+                ollamaModel.refresh()
+            } else {
+                ollamaModel.cancel()
+            }
+        }
         .onAppear {
             model.requestMicrophoneIfNeeded()
             llmModels.refresh()
+            if OllamaSettingsPolicy.shouldInspect(enabled: model.config.postEnabled != 0,
+                                                 provider: model.config.postProvider) {
+                ollamaModel.refresh()
+            }
             if localServer.state == .running {
                 localServer.refreshAddresses()
             }
         }
         .onDisappear {
+            ollamaModel.cancel()
             recorder.cancel()
         }
         .frame(minWidth: 600, minHeight: 560)
@@ -369,6 +390,101 @@ struct SettingsView: View {
 
     private var selectedLLMPreset: LLMModelPreset {
         LLMModelCatalog.preset(withID: model.config.postModel) ?? LLMModelCatalog.light
+    }
+
+    private var ollamaDiscoveredNames: [String] {
+        if case .models(let names) = ollamaModel.status {
+            return names
+        }
+        return []
+    }
+
+    private var ollamaModelOptions: [String] {
+        OllamaModelList.options(discovered: ollamaDiscoveredNames,
+                                saved: model.config.postOllamaModel)
+    }
+
+    private var ollamaSavedModelMissing: Bool {
+        OllamaModelList.savedModelMissing(saved: model.config.postOllamaModel,
+                                          status: ollamaModel.status)
+    }
+
+    @ViewBuilder
+    private var ollamaSettingsSection: some View {
+        switch ollamaModel.status {
+        case .idle where model.config.postEnabled == 0:
+            Text(model.t("Включите постобработку, чтобы загрузить список моделей Ollama."))
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        case .idle, .loading:
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.small)
+                Text(model.t("Запрашиваю модели Ollama…"))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        case .notRunning:
+            Text(model.t("Ollama не запущена. Запустите Ollama на этом Mac (http://127.0.0.1:11434)."))
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        case .noModels:
+            Text(model.t("В Ollama пока нет моделей. Загрузите модель командой ollama pull <имя>."))
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        case .malformed:
+            Text(model.t("Некорректный ответ Ollama."))
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        case .invalidURL:
+            Text(model.t("Некорректный адрес Ollama: нужен локальный http://127.0.0.1:11434."))
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        case .failed(let detail):
+            Text(String(format: model.t("Не удалось получить список моделей Ollama: %@"), detail))
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        case .models:
+            EmptyView()
+        }
+
+        Picker(model.t("Модель Ollama"), selection: $model.config.postOllamaModel) {
+            if model.config.postOllamaModel.isEmpty {
+                Text(model.t("Выберите модель")).tag("")
+            }
+            ForEach(ollamaModelOptions, id: \.self) { name in
+                Text(name).tag(name)
+            }
+        }
+        .disabled(model.config.postEnabled == 0)
+
+        if ollamaSavedModelMissing {
+            Label(String(format: model.t("Модель «%@» не найдена в Ollama."),
+                         model.config.postOllamaModel),
+                  systemImage: "exclamationmark.triangle")
+                .font(.footnote)
+                .foregroundStyle(.orange)
+        }
+
+        if OllamaSettingsPolicy.usesRulesFallback(
+            enabled: model.config.postEnabled != 0,
+            provider: model.config.postProvider,
+            savedModel: model.config.postOllamaModel,
+            status: ollamaModel.status) {
+            Label(model.t("Модель Ollama недоступна: будет использована очистка по правилам, пока не выбрана доступная модель Ollama."),
+                  systemImage: "info.circle")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        }
+
+        Button(model.t("Обновить")) {
+            ollamaModel.refresh()
+        }
+        .controlSize(.small)
+        .disabled(model.config.postEnabled == 0 || ollamaModel.status == .loading)
+
+        Text(model.t("Модели Ollama управляются отдельно (ollama pull / ollama rm); Smersh не скачивает и не удаляет их."))
+            .font(.footnote)
+            .foregroundStyle(.secondary)
     }
 
     private var linkStatusText: String {

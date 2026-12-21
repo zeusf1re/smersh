@@ -369,6 +369,15 @@ static bool post_meta_reason_valid(const char *s) {
         "artifact", "too_long", "too_short", "input_too_long",
         "invalid_input", "prompt_write_failed", "output_create_failed",
         "path_too_long", "out_of_memory", "provider_unavailable",
+        "ollama_model_missing", "ollama_model_invalid", "ollama_url_rejected",
+        "ollama_curl_missing", "ollama_curl_failed", "ollama_spawn_failed",
+        "ollama_waitpid_failed", "ollama_timeout", "ollama_invalid_input",
+        "ollama_input_too_long", "ollama_request_write_failed",
+        "ollama_response_create_failed", "ollama_response_too_large",
+        "ollama_response_invalid", "ollama_response_error",
+        "ollama_empty_output", "ollama_invalid_output", "ollama_artifact",
+        "ollama_too_long", "ollama_too_short", "ollama_out_of_memory",
+        "ollama_path_too_long",
     };
     for (size_t i = 0; i < sizeof(allowed) / sizeof(allowed[0]); i++) {
         if (strcmp(s, allowed[i]) == 0) {
@@ -493,6 +502,13 @@ static void post_cleanup_files(void) {
             unlink(extra);
         }
         if (snprintf(extra, sizeof(extra), "%s.llama-out", g_post_out_path) < (int)sizeof(extra)) {
+            unlink(extra);
+        }
+        if (snprintf(extra, sizeof(extra), "%s.ollama-req", g_post_out_path) < (int)sizeof(extra)) {
+            unlink(extra);
+        }
+        if (snprintf(extra, sizeof(extra), "%s.ollama-resp", g_post_out_path) <
+            (int)sizeof(extra)) {
             unlink(extra);
         }
         if (snprintf(extra, sizeof(extra), "%s.meta", g_post_out_path) < (int)sizeof(extra)) {
@@ -792,7 +808,7 @@ static bool start_postprocess(char *text, double whisper_elapsed) {
 
     char timeout_arg[16];
     snprintf(timeout_arg, sizeof(timeout_arg), "%d", g_cfg.post_timeout);
-    const char *argv[16];
+    const char *argv[20];
     int n = 0;
     argv[n++] = helper;
     argv[n++] = "--provider";
@@ -807,6 +823,8 @@ static bool start_postprocess(char *text, double whisper_elapsed) {
     argv[n++] = g_post_out_path;
     argv[n++] = "--timeout";
     argv[n++] = timeout_arg;
+    argv[n++] = "--ollama-model";
+    argv[n++] = g_cfg.post_ollama_model;
     argv[n] = NULL;
 
     posix_spawn_file_actions_t actions;

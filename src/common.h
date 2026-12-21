@@ -29,7 +29,7 @@ typedef struct {
     int post_enabled;
     char post_provider[16];
     char post_model[16];
-    char post_ollama_model[128];
+    char post_ollama_model[256];
     int post_timeout;
     char ui_lang[16];
     char model[SMERSH_PATH_MAX];

@@ -120,9 +120,25 @@ enum L10n {
         "Удалить модель «%@»?": "Delete model “%@”?",
         "Скачанный файл модели будет удалён с диска. Для использования модели её придётся скачать снова.":
             "The downloaded model file will be deleted from disk. You will need to download it again to use it.",
-        "Ollama (недоступно в этой версии)": "Ollama (unavailable in this version)",
-        "Провайдер Ollama пока недоступен: используется очистка по правилам.":
-            "The Ollama provider is not available yet: rule-based cleanup is used instead.",
+        "Запрашиваю модели Ollama…": "Querying Ollama models…",
+        "Ollama не запущена. Запустите Ollama на этом Mac (http://127.0.0.1:11434).":
+            "Ollama is not running. Start Ollama on this Mac (http://127.0.0.1:11434).",
+        "В Ollama пока нет моделей. Загрузите модель командой ollama pull <имя>.":
+            "Ollama has no models yet. Pull a model with ollama pull <name>.",
+        "Не удалось получить список моделей Ollama: %@":
+            "Could not fetch Ollama models: %@",
+        "Некорректный адрес Ollama: нужен локальный http://127.0.0.1:11434.":
+            "Invalid Ollama URL: a local http://127.0.0.1:11434 address is required.",
+        "Некорректный ответ Ollama.": "Malformed response from Ollama.",
+        "Модель Ollama": "Ollama model",
+        "Выберите модель": "Choose a model",
+        "Модель «%@» не найдена в Ollama.": "Model “%@” was not found in Ollama.",
+        "Модели Ollama управляются отдельно (ollama pull / ollama rm); Smersh не скачивает и не удаляет их.":
+            "Ollama models are managed separately (ollama pull / ollama rm); Smersh never downloads or deletes them.",
+        "Включите постобработку, чтобы загрузить список моделей Ollama.":
+            "Turn on post-processing to load the Ollama model list.",
+        "Модель Ollama недоступна: будет использована очистка по правилам, пока не выбрана доступная модель Ollama.":
+            "Ollama model unavailable: rule-based cleanup will be used until an available Ollama model is chosen.",
 
         "Разрешения": "Permissions",
         "Микрофон": "Microphone",

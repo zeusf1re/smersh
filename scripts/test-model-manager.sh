@@ -21,7 +21,8 @@ trap cleanup EXIT
 
 echo "== LLM model manager =="
 if ! xcrun swiftc -O -parse-as-library \
-        "$ROOT/src/gui/LLMModels.swift" "$ROOT/src/gui/L10n.swift" \
+        "$ROOT/src/gui/LLMModels.swift" "$ROOT/src/gui/Ollama.swift" \
+        "$ROOT/src/gui/L10n.swift" \
         "$ROOT/tests/LLMModelsTests.swift" \
         -o "$BIN" -framework CryptoKit >"$TMP/build.log" 2>&1; then
     echo "  FAIL could not compile model manager tests"

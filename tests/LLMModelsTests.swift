@@ -288,5 +288,373 @@ struct LLMModelsTests {
               "4 GiB triggers low RAM warning")
         check(!LLMModelStore.needsLowRAMWarning(physicalMemoryBytes: 16 * 1024 * 1024 * 1024),
               "16 GiB does not trigger low RAM warning")
+
+        print("ollama endpoint validation")
+        checkEqual(OllamaEndpoint.validateBaseURL("http://127.0.0.1:11434"),
+                   "http://127.0.0.1:11434",
+                   "accepts default loopback IPv4 URL with port")
+        checkEqual(OllamaEndpoint.validateBaseURL("http://127.0.0.1"),
+                   "http://127.0.0.1",
+                   "accepts loopback IPv4 URL without port")
+        checkEqual(OllamaEndpoint.validateBaseURL("http://localhost:11434"),
+                   "http://localhost:11434",
+                   "accepts localhost URL")
+        checkEqual(OllamaEndpoint.validateBaseURL("http://LOCALHOST:8080"),
+                   "http://LOCALHOST:8080",
+                   "accepts case-insensitive localhost")
+        checkEqual(OllamaEndpoint.validateBaseURL("http://[::1]:11434"),
+                   "http://[::1]:11434",
+                   "accepts bracketed IPv6 loopback URL")
+        checkEqual(OllamaEndpoint.validateBaseURL("http://[::1]"),
+                   "http://[::1]",
+                   "accepts bracketed IPv6 loopback without port")
+        check(OllamaEndpoint.validateBaseURL("http://::1") == nil,
+              "rejects bare unbracketed IPv6 loopback URL")
+        check(OllamaEndpoint.validateBaseURL("http://::1:11434") == nil,
+              "rejects bare unbracketed IPv6 loopback URL with port")
+        let rejectedURLs = [
+            "",
+            "127.0.0.1:11434",
+            "https://127.0.0.1:11434",
+            "http://192.168.1.5:11434",
+            "http://example.com:11434",
+            "http://127.0.0.1:11434/api",
+            "http://127.0.0.1:11434/",
+            "http://127.0.0.1:11434?x=1",
+            "http://127.0.0.1:11434#frag",
+            "http://user@127.0.0.1:11434",
+            "http://127.0.0.1:0",
+            "http://127.0.0.1:65536",
+            "http://127.0.0.1:abc",
+            "http://127.0.0.1:",
+            "http://[::2]:11434",
+            "http://[::1]:99999",
+            "http://::1",
+            "http://::1:11434",
+            "http://[::1",
+            "http://127.000.0.1:11434",
+            " http://127.0.0.1:11434",
+            "http://127.0.0.1:11434 ",
+            "HTTP://127.0.0.1:11434",
+        ]
+        for url in rejectedURLs {
+            check(OllamaEndpoint.validateBaseURL(url) == nil,
+                  "rejects non-loopback/invalid URL: \"\(url)\"")
+        }
+
+        print("ollama URL builders")
+        checkEqual(OllamaEndpoint.baseURL(environment: [:]), OllamaEndpoint.defaultBaseURL,
+                   "default base URL uses 127.0.0.1:11434")
+        checkEqual(OllamaEndpoint.tagsURL(environment: [:])?.absoluteString,
+                   "http://127.0.0.1:11434/api/tags",
+                   "default tags URL")
+        checkEqual(OllamaEndpoint.chatURL(environment: [:])?.absoluteString,
+                   "http://127.0.0.1:11434/api/chat",
+                   "default chat URL")
+        checkEqual(
+            OllamaEndpoint.tagsURL(environment: ["SMERSH_OLLAMA_URL": "http://localhost:12345"])?.absoluteString,
+            "http://localhost:12345/api/tags",
+            "SMERSH_OLLAMA_URL override honored for tags URL")
+        checkEqual(OllamaEndpoint.baseURL(environment: ["SMERSH_OLLAMA_URL": ""]),
+                   OllamaEndpoint.defaultBaseURL,
+                   "empty SMERSH_OLLAMA_URL falls back to default")
+        check(OllamaEndpoint.tagsURL(environment: ["SMERSH_OLLAMA_URL": "http://10.0.0.1:11434"]) == nil,
+              "non-loopback SMERSH_OLLAMA_URL is rejected")
+        check(OllamaEndpoint.tagsURL(environment: ["SMERSH_OLLAMA_URL": "https://127.0.0.1:11434"]) == nil,
+              "https SMERSH_OLLAMA_URL is rejected")
+
+        let acceptedBases = [
+            "http://127.0.0.1:11434",
+            "http://127.0.0.1",
+            "http://localhost:11434",
+            "http://localhost",
+            "http://[::1]:11434",
+            "http://[::1]",
+        ]
+        for base in acceptedBases {
+            let env = ["SMERSH_OLLAMA_URL": base]
+            checkEqual(OllamaEndpoint.tagsURL(environment: env)?.absoluteString,
+                       base + "/api/tags",
+                       "tagsURL built for accepted base \(base)")
+            checkEqual(OllamaEndpoint.chatURL(environment: env)?.absoluteString,
+                       base + "/api/chat",
+                       "chatURL built for accepted base \(base)")
+        }
+        let rejectedOverrides = [
+            "http://::1",
+            "http://::1:11434",
+            "https://127.0.0.1:11434",
+            "http://10.0.0.1:11434",
+            "http://127.0.0.1:11434/api",
+            "http://user@127.0.0.1:11434",
+        ]
+        for base in rejectedOverrides {
+            let env = ["SMERSH_OLLAMA_URL": base]
+            check(OllamaEndpoint.tagsURL(environment: env) == nil,
+                  "tagsURL nil for rejected base \"\(base)\"")
+            check(OllamaEndpoint.chatURL(environment: env) == nil,
+                  "chatURL nil for rejected base \"\(base)\"")
+        }
+
+        print("ollama tags parser")
+        func parseJSON(_ json: String) -> OllamaTagsParseResult {
+            OllamaTagsParser.parse(Data(json.utf8))
+        }
+        checkEqual(parseJSON("{\"models\":[{\"name\":\"qwen3:8b\"},{\"name\":\"llama3.2:latest\"}]}"),
+                   .models(["qwen3:8b", "llama3.2:latest"]),
+                   "parses model names in order")
+        checkEqual(parseJSON("{\"models\":[]}"), .noModels,
+                   "empty models array reports noModels")
+        checkEqual(parseJSON("{\"models\":[{\"name\":\"  qwen3:8b  \"},{\"name\":\"qwen3:8b\"}]}"),
+                   .models(["qwen3:8b"]),
+                   "trims and deduplicates model names")
+        checkEqual(parseJSON("{\"models\":[{\"name\":\"\"},{\"name\":\"   \"},{\"name\":42},{\"model\":\"x\"}]}"),
+                   .noModels,
+                   "filters invalid/empty/non-string model names")
+        let longName = String(repeating: "a", count: 129)
+        checkEqual(parseJSON("{\"models\":[{\"name\":\"\(longName)\"},{\"name\":\"ok:latest\"}]}"),
+                   .models(["ok:latest"]),
+                   "filters names longer than 128 bytes")
+        checkEqual(parseJSON("{\"models\":[{\"name\":\"bad\\u0001name\"},{\"name\":\"good:7b\"}]}"),
+                   .models(["good:7b"]),
+                   "filters names with control characters")
+        checkEqual(parseJSON("{\"models\":[{\"name\":\"hf.co/user/model:Q4\"},{\"name\":\"namespace/model:latest\"}]}"),
+                   .models(["hf.co/user/model:Q4", "namespace/model:latest"]),
+                   "keeps Ollama namespace and tag characters")
+        checkEqual(parseJSON("not json"), .malformed, "malformed JSON is rejected")
+        checkEqual(parseJSON(""), .malformed, "empty response is rejected")
+        checkEqual(parseJSON("[]"), .malformed, "non-object top level is rejected")
+        checkEqual(parseJSON("{\"models\":\"nope\"}"), .malformed,
+                   "models field of wrong type is rejected")
+        checkEqual(parseJSON("{\"error\":\"model not found\"}"), .malformed,
+                   "error JSON is rejected")
+        checkEqual(OllamaTagsParser.parse(Data([0xff, 0xfe])), .malformed,
+                   "invalid UTF-8 data is rejected")
+        checkEqual(OllamaModelName.normalized("  qwen3:8b \n"), "qwen3:8b",
+                   "model name normalizer trims edge whitespace")
+        check(OllamaModelName.normalized("") == nil, "empty model name rejected")
+        check(OllamaModelName.normalized("   ") == nil, "whitespace-only model name rejected")
+        check(OllamaModelName.normalized(String(repeating: "a", count: 128)) != nil,
+              "128-byte model name accepted")
+        check(OllamaModelName.normalized(String(repeating: "a", count: 129)) == nil,
+              "129-byte model name rejected")
+        check(OllamaModelName.normalized("bad\nname") == nil,
+              "control character in model name rejected")
+        checkEqual(OllamaTagsParser.maxModels, 512, "model list cap is 512 entries")
+        var maxEntries: [String] = []
+        maxEntries.reserveCapacity(512)
+        for i in 0..<512 {
+            maxEntries.append("{\"name\":\"m\(i):latest\"}")
+        }
+        let maxJSON = "{\"models\":[" + maxEntries.joined(separator: ",") + "]}"
+        if case .models(let names) = OllamaTagsParser.parse(Data(maxJSON.utf8)) {
+            checkEqual(names.count, 512, "512 model entries accepted")
+        } else {
+            check(false, "512 model entries should parse")
+        }
+        let overEntries = maxEntries + ["{\"name\":\"overflow:latest\"}"]
+        let overJSON = "{\"models\":[" + overEntries.joined(separator: ",") + "]}"
+        checkEqual(OllamaTagsParser.parse(Data(overJSON.utf8)), .malformed,
+                   "more than 512 model entries is malformed")
+
+        print("ollama redirect refusal")
+        do {
+            let request = OllamaTagsRequest { _ in }
+            let session = URLSession(configuration: .ephemeral)
+            defer { session.invalidateAndCancel() }
+            guard let originalURL = URL(string: "http://127.0.0.1:11434/api/tags"),
+                  let response = HTTPURLResponse(url: originalURL,
+                                                 statusCode: 302,
+                                                 httpVersion: "HTTP/1.1",
+                                                 headerFields: ["Location": "http://127.0.0.1:9999/other"]),
+                  let redirectURL = URL(string: "http://127.0.0.1:9999/other") else {
+                check(false, "could not build redirect fixtures")
+                return
+            }
+            let task = session.dataTask(with: originalURL)
+            var called = false
+            var allowed: URLRequest? = URLRequest(url: redirectURL)
+            request.urlSession(session, task: task,
+                               willPerformHTTPRedirection: response,
+                               newRequest: URLRequest(url: redirectURL)) { redirected in
+                called = true
+                allowed = redirected
+            }
+            check(called && allowed == nil,
+                  "ollama /api/tags redirect is refused (completionHandler receives nil)")
+        }
+
+        print("ollama tags body cap")
+        checkEqual(OllamaTagsBodyLimit.maxBytes, 1024 * 1024, "body cap is 1 MiB")
+        check(!OllamaTagsBodyLimit.exceeds(contentLength: 1024 * 1024),
+              "exactly 1 MiB Content-Length allowed")
+        check(OllamaTagsBodyLimit.exceeds(contentLength: 1024 * 1024 + 1),
+              "1 MiB + 1 Content-Length rejected")
+        check(!OllamaTagsBodyLimit.exceeds(contentLength: nil),
+              "unknown Content-Length is not pre-rejected")
+        check(!OllamaTagsBodyLimit.exceeds(contentLength: -1),
+              "negative Content-Length is not pre-rejected")
+        var body = OllamaTagsBodyBuffer()
+        let halfMiB = Data(repeating: 0x20, count: 512 * 1024)
+        check(body.append(halfMiB), "first 512 KiB accepted")
+        check(body.append(halfMiB), "second 512 KiB accepted (exactly 1 MiB)")
+        check(!body.append(Data([0x20])), "extra byte over cap rejected")
+        checkEqual(body.data.count, 1024 * 1024, "buffer keeps only accepted bytes")
+        var smallBody = OllamaTagsBodyBuffer()
+        check(smallBody.append(Data("{}".utf8)), "small body accepted")
+        checkEqual(smallBody.data, Data("{}".utf8), "small body bytes preserved")
+
+        print("ollama settings controller")
+        func driven(_ outcome: OllamaTagsOutcome) -> OllamaTagsViewState {
+            let controller = OllamaSettingsController(environment: [:]) { _, completion in
+                completion(outcome)
+                return nil
+            }
+            controller.refresh()
+            return controller.status
+        }
+        checkEqual(driven(.models(["qwen3:8b"])), .models(["qwen3:8b"]),
+                   "models outcome sets models state")
+        checkEqual(driven(.noModels), .noModels, "noModels outcome sets noModels state")
+        checkEqual(driven(.notRunning), .notRunning, "notRunning outcome sets notRunning state")
+        checkEqual(driven(.malformed), .malformed, "malformed outcome sets malformed state")
+        checkEqual(driven(.failed("HTTP 500")), .failed("HTTP 500"),
+                   "failed outcome carries detail")
+
+        var fetchURLs: [String] = []
+        var pending: [(OllamaTagsOutcome) -> Void] = []
+        var cancelCalls = 0
+        var statuses: [OllamaTagsViewState] = []
+        let controller = OllamaSettingsController(environment: [:]) { url, completion in
+            fetchURLs.append(url.absoluteString)
+            pending.append(completion)
+            return { cancelCalls += 1 }
+        }
+        controller.onStatusChange = { statuses.append($0) }
+        checkEqual(controller.status, .idle, "controller starts idle")
+        controller.refresh()
+        checkEqual(controller.status, .loading, "refresh enters loading")
+        checkEqual(fetchURLs, ["http://127.0.0.1:11434/api/tags"],
+                   "refresh queries loopback /api/tags")
+        pending[0](.models(["qwen3:8b"]))
+        checkEqual(controller.status, .models(["qwen3:8b"]), "completion updates status")
+        checkEqual(statuses, [.loading, .models(["qwen3:8b"])],
+                   "status transitions reported in order")
+
+        var invalidFetchCalls = 0
+        let invalidController = OllamaSettingsController(
+            environment: ["SMERSH_OLLAMA_URL": "https://127.0.0.1:11434"]
+        ) { _, completion in
+            invalidFetchCalls += 1
+            completion(.models(["x"]))
+            return nil
+        }
+        invalidController.refresh()
+        checkEqual(invalidController.status, .invalidURL, "invalid URL sets invalidURL")
+        checkEqual(invalidFetchCalls, 0, "invalid URL does not fetch")
+
+        var staleCompletions: [(OllamaTagsOutcome) -> Void] = []
+        var staleCancels = 0
+        let stale = OllamaSettingsController(environment: [:]) { _, completion in
+            staleCompletions.append(completion)
+            return { staleCancels += 1 }
+        }
+        stale.refresh()
+        stale.refresh()
+        checkEqual(staleCompletions.count, 2, "two refreshes start two fetches")
+        checkEqual(staleCancels, 1, "second refresh cancels the first task")
+        staleCompletions[0](.models(["old:latest"]))
+        checkEqual(stale.status, .loading, "stale callback after refresh is ignored")
+        staleCompletions[1](.models(["new:latest"]))
+        checkEqual(stale.status, .models(["new:latest"]), "latest callback updates status")
+        stale.cancel()
+        checkEqual(stale.status, .idle, "cancel resets to idle")
+        checkEqual(staleCancels, 2, "cancel invokes injected cancel closure")
+        staleCompletions[1](.failed("late"))
+        checkEqual(stale.status, .idle, "callback after cancel is ignored")
+
+        print("ollama settings policy and model list")
+        check(!OllamaSettingsPolicy.shouldInspect(enabled: false, provider: "ollama"),
+              "disabled ollama does not inspect network")
+        check(OllamaSettingsPolicy.shouldInspect(enabled: true, provider: "ollama"),
+              "enabled ollama inspects network")
+        check(!OllamaSettingsPolicy.shouldInspect(enabled: true, provider: "rules"),
+              "enabled rules does not inspect ollama")
+        check(!OllamaSettingsPolicy.shouldInspect(enabled: true, provider: "llama"),
+              "enabled llama does not inspect ollama")
+        check(!OllamaSettingsPolicy.shouldInspect(enabled: false, provider: "rules"),
+              "disabled rules does not inspect ollama")
+        checkEqual(OllamaModelList.options(discovered: ["a:1", "b:2"], saved: "saved:3"),
+                   ["saved:3", "a:1", "b:2"], "missing saved model prepended to options")
+        checkEqual(OllamaModelList.options(discovered: ["a:1", "b:2"], saved: "b:2"),
+                   ["a:1", "b:2"], "saved model already discovered not duplicated")
+        checkEqual(OllamaModelList.options(discovered: [], saved: ""), [],
+                   "empty discovered/saved yields no options")
+        checkEqual(OllamaModelList.options(discovered: [], saved: "saved:3"), ["saved:3"],
+                   "saved-only option kept")
+        check(!OllamaModelList.savedModelMissing(saved: "", status: .models(["a"])),
+              "empty saved model is never missing")
+        check(!OllamaModelList.savedModelMissing(saved: "a:1", status: .models(["a:1", "b:2"])),
+              "saved model present in models is not missing")
+        check(!OllamaModelList.savedModelMissing(saved: " a:1 ", status: .models(["a:1"])),
+              "saved model matched after trimming")
+        check(OllamaModelList.savedModelMissing(saved: "c:3", status: .models(["a:1"])),
+              "saved model absent from models is missing")
+        check(OllamaModelList.savedModelMissing(saved: "c:3", status: .noModels),
+              "saved model missing when Ollama has no models")
+        check(!OllamaModelList.savedModelMissing(saved: "c:3", status: .loading),
+              "saved model not flagged missing while loading")
+        check(!OllamaModelList.savedModelMissing(saved: "c:3", status: .idle),
+              "saved model not flagged missing when idle/off")
+        check(!OllamaModelList.savedModelMissing(saved: "c:3", status: .notRunning),
+              "saved model not flagged missing when Ollama not running")
+        check(!OllamaModelList.savedModelMissing(saved: "c:3", status: .failed("x")),
+              "saved model not flagged missing on failure")
+        checkEqual(OllamaModelList.options(discovered: ["a:1"], saved: ""), ["a:1"],
+                   "empty saved model does not prepend an option")
+
+        print("ollama rules fallback note policy")
+        check(!OllamaSettingsPolicy.usesRulesFallback(enabled: false, provider: "ollama",
+                                                      savedModel: "", status: .idle),
+              "disabled post-processing does not show ollama fallback note")
+        check(!OllamaSettingsPolicy.usesRulesFallback(enabled: true, provider: "rules",
+                                                      savedModel: "", status: .idle),
+              "rules provider does not show ollama fallback note")
+        check(!OllamaSettingsPolicy.usesRulesFallback(enabled: true, provider: "llama",
+                                                      savedModel: "qwen3:8b", status: .models(["qwen3:8b"])),
+              "llama provider does not show ollama fallback note")
+        check(OllamaSettingsPolicy.usesRulesFallback(enabled: true, provider: "ollama",
+                                                     savedModel: "", status: .models(["qwen3:8b"])),
+              "no model selected shows ollama fallback note")
+        check(OllamaSettingsPolicy.usesRulesFallback(enabled: true, provider: "ollama",
+                                                     savedModel: "   ", status: .models(["qwen3:8b"])),
+              "whitespace model selection shows ollama fallback note")
+        check(!OllamaSettingsPolicy.usesRulesFallback(enabled: true, provider: "ollama",
+                                                      savedModel: "qwen3:8b", status: .models(["qwen3:8b", "llama3:latest"])),
+              "available selected model hides ollama fallback note")
+        check(OllamaSettingsPolicy.usesRulesFallback(enabled: true, provider: "ollama",
+                                                     savedModel: "missing:7b", status: .models(["qwen3:8b"])),
+              "missing selected model shows ollama fallback note")
+        check(OllamaSettingsPolicy.usesRulesFallback(enabled: true, provider: "ollama",
+                                                     savedModel: "qwen3:8b", status: .noModels),
+              "noModels shows ollama fallback note")
+        check(OllamaSettingsPolicy.usesRulesFallback(enabled: true, provider: "ollama",
+                                                     savedModel: "qwen3:8b", status: .notRunning),
+              "notRunning shows ollama fallback note")
+        check(OllamaSettingsPolicy.usesRulesFallback(enabled: true, provider: "ollama",
+                                                     savedModel: "qwen3:8b", status: .malformed),
+              "malformed shows ollama fallback note")
+        check(OllamaSettingsPolicy.usesRulesFallback(enabled: true, provider: "ollama",
+                                                     savedModel: "qwen3:8b", status: .invalidURL),
+              "invalidURL shows ollama fallback note")
+        check(OllamaSettingsPolicy.usesRulesFallback(enabled: true, provider: "ollama",
+                                                     savedModel: "qwen3:8b", status: .failed("HTTP 500")),
+              "failed shows ollama fallback note")
+        check(!OllamaSettingsPolicy.usesRulesFallback(enabled: true, provider: "ollama",
+                                                      savedModel: "qwen3:8b", status: .loading),
+              "loading with a saved model does not show fallback note yet")
+        check(!OllamaSettingsPolicy.usesRulesFallback(enabled: true, provider: "ollama",
+                                                      savedModel: "qwen3:8b", status: .idle),
+              "idle with a saved model does not show fallback note yet")
     }
 }

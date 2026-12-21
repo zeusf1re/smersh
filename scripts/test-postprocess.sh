@@ -13,10 +13,13 @@ unset SMERSH_LOG_TEXT SMERSH_DEBUG_TEXT SMERSH_LANG SMERSH_STDERR \
     SMERSH_KEEP_WAV SMERSH_FORCE_CPU SMERSH_CONFIG SMERSH_MODEL \
     SMERSH_WHISPER SMERSH_REC_HELPER SMERSH_PB_HELPER SMERSH_POST_HELPER \
     SMERSH_NO_AX_PROMPT SMERSH_LLAMA_BIN SMERSH_LLM_MODEL_DIR \
+    SMERSH_OLLAMA_URL SMERSH_CURL_BIN \
     SMERSH_TEST_REC_READY SMERSH_TEST_TRANSCRIPT SMERSH_TEST_PASTE_OUT \
     SMERSH_TEST_POST_MARKER SMERSH_TEST_POST_PIDFILE SMERSH_TEST_STDERR_MARKER \
-    STUB_ARGV_LOG STUB_PROMPT_COPY STUB_PROMPT_MODE_LOG STUB_OUTPUT STUB_EXIT \
-    STUB_CALLED_FILE STUB_PIDFILE STUB_CHILD_PIDFILE LLAMA_STUB_FILE
+    SMERSH_TEST_HELPER_ARGS STUB_ARGV_LOG STUB_PROMPT_COPY STUB_PROMPT_MODE_LOG \
+    STUB_OUTPUT STUB_EXIT STUB_CALLED_FILE STUB_PIDFILE STUB_CHILD_PIDFILE \
+    STUB_REQ_COPY STUB_REQ_MODE_LOG STUB_RESP_MODE_LOG STUB_RESPONSE_FILE \
+    LLAMA_STUB_FILE
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 APP="${SMERSH_APP:-$ROOT/dist/Smersh.app}"
@@ -152,9 +155,9 @@ rm -f "$DIRECT/ollama.out.txt" "$DIRECT/ollama.out.txt.meta" "$DIRECT/ollama-exp
 if "$HELPER" --provider ollama --model light --lang ru \
         --input "$DIRECT/ollama.in.txt" --output "$DIRECT/ollama.out.txt" \
         >/dev/null 2>&1; then
-    printf 'result=rules\nfallback=provider_unavailable\n' > "$DIRECT/ollama-expected-meta.txt"
+    printf 'result=rules\nfallback=ollama_model_missing\n' > "$DIRECT/ollama-expected-meta.txt"
     if cmp -s "$DIRECT/ollama.out.txt.meta" "$DIRECT/ollama-expected-meta.txt"; then
-        ok "helper ollama metadata: result=rules fallback=provider_unavailable"
+        ok "helper ollama metadata: result=rules fallback=ollama_model_missing"
     else
         bad "helper ollama metadata mismatch [$(cat "$DIRECT/ollama.out.txt.meta" 2>/dev/null)]"
     fi
@@ -892,6 +895,611 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+# Direct Ollama provider tests (stub curl binary; no real Ollama server).
+# ---------------------------------------------------------------------------
+OLLAMA_TEST="$TMP/ollama-direct"
+mkdir -p "$OLLAMA_TEST"
+
+cat > "$STUBS/curl_ok.sh" <<'EOF'
+#!/bin/bash
+if [ -n "${STUB_ARGV_LOG:-}" ]; then
+    : > "$STUB_ARGV_LOG"
+    for arg in "$@"; do
+        printf '%s\n' "$arg" >> "$STUB_ARGV_LOG"
+    done
+fi
+req=""
+for arg in "$@"; do
+    case "$arg" in
+        @*) req="${arg#@}" ;;
+    esac
+done
+if [ -n "${STUB_REQ_COPY:-}" ] && [ -n "$req" ] && [ -f "$req" ]; then
+    cp "$req" "$STUB_REQ_COPY"
+fi
+if [ -n "${STUB_REQ_MODE_LOG:-}" ] && [ -n "$req" ] && [ -f "$req" ]; then
+    stat -f '%Lp' "$req" > "$STUB_REQ_MODE_LOG"
+fi
+if [ -n "${STUB_RESP_MODE_LOG:-}" ]; then
+    resp_path="$(lsof -a -p $$ -d 1 -Fn 2>/dev/null | sed -n 's/^n//p' | head -1)"
+    if [ -n "$resp_path" ] && [ -e "$resp_path" ]; then
+        stat -f '%Lp' "$resp_path" > "$STUB_RESP_MODE_LOG"
+    fi
+fi
+if [ -n "${STUB_CALLED_FILE:-}" ]; then : > "$STUB_CALLED_FILE"; fi
+if [ -n "${STUB_RESPONSE_FILE:-}" ] && [ -f "$STUB_RESPONSE_FILE" ]; then
+    cat "$STUB_RESPONSE_FILE"
+elif [ -n "${STUB_OUTPUT+x}" ]; then
+    printf '%s' "$STUB_OUTPUT"
+fi
+exit "${STUB_EXIT:-0}"
+EOF
+
+cat > "$STUBS/curl_sleep.sh" <<'EOF'
+#!/bin/bash
+if [ -n "${STUB_CALLED_FILE:-}" ]; then : > "$STUB_CALLED_FILE"; fi
+if [ -n "${STUB_PIDFILE:-}" ]; then printf '%s\n' "$$" > "$STUB_PIDFILE"; fi
+if [ -n "${STUB_ARGV_LOG:-}" ]; then
+    : > "$STUB_ARGV_LOG"
+    for arg in "$@"; do
+        printf '%s\n' "$arg" >> "$STUB_ARGV_LOG"
+    done
+fi
+exec sleep 30
+EOF
+chmod +x "$STUBS/curl_ok.sh" "$STUBS/curl_sleep.sh"
+
+TRANSCRIPT_OLLAMA="Ну, эээ, проверка."
+EXPECTED_OLLAMA_RULES="Ну, проверка."
+MODEL_128="$(head -c 128 /dev/zero | tr '\0' 'a')"
+MODEL_129="$(head -c 129 /dev/zero | tr '\0' 'a')"
+
+check_ollama_arg() {
+    local argv_file="$1" flag="$2" value="$3" name="$4"
+    if grep -A1 -Fx -e "$flag" "$argv_file" 2>/dev/null | grep -Fxq -e "$value"; then
+        ok "ollama args: $name"
+    else
+        bad "ollama args: missing $name ($flag $value)"
+    fi
+}
+
+# Success path: curl argv, request JSON, modes, output cleanup and metadata.
+printf '%s' "$TRANSCRIPT_OLLAMA" > "$OLLAMA_TEST/in.txt"
+out="$OLLAMA_TEST/out.txt"
+ARGV="$OLLAMA_TEST/argv.txt"
+REQ_COPY="$OLLAMA_TEST/req.json"
+rm -f "$out" "$out.ollama-req" "$out.ollama-resp" "$out.meta" "$ARGV" \
+    "$REQ_COPY" "$OLLAMA_TEST/req.mode" "$OLLAMA_TEST/resp.mode" \
+    "$OLLAMA_TEST/called.txt" "$OLLAMA_TEST/stdout.txt" "$OLLAMA_TEST/stderr.txt"
+if env SMERSH_CURL_BIN="$STUBS/curl_ok.sh" \
+        SMERSH_OLLAMA_URL="http://127.0.0.1:11434" \
+        STUB_ARGV_LOG="$ARGV" STUB_REQ_COPY="$REQ_COPY" \
+        STUB_REQ_MODE_LOG="$OLLAMA_TEST/req.mode" \
+        STUB_RESP_MODE_LOG="$OLLAMA_TEST/resp.mode" \
+        STUB_CALLED_FILE="$OLLAMA_TEST/called.txt" \
+        STUB_OUTPUT='{"model":"qwen3:8b","message":{"role":"assistant","content":"Очищенный текст."},"done":true}' \
+        "$HELPER" --provider ollama --model light --lang ru \
+        --input "$OLLAMA_TEST/in.txt" --output "$out" --timeout 15 \
+        --ollama-model qwen3:8b \
+        >"$OLLAMA_TEST/stdout.txt" 2>"$OLLAMA_TEST/stderr.txt"; then
+    ok "ollama success: helper exit 0"
+else
+    bad "ollama success: helper failed: $(cat "$OLLAMA_TEST/stderr.txt")"
+fi
+printf '%s' 'Очищенный текст.' > "$OLLAMA_TEST/expected.txt"
+if cmp -s "$out" "$OLLAMA_TEST/expected.txt"; then
+    ok "ollama success: response content written"
+else
+    bad "ollama success: output mismatch: [$(cat "$out" 2>/dev/null)]"
+fi
+if [ "$(stat -f '%Lp' "$out" 2>/dev/null)" = "600" ]; then
+    ok "ollama success: output mode is 600"
+else
+    bad "ollama success: output mode is [$(stat -f '%Lp' "$out" 2>/dev/null)]"
+fi
+if [ -s "$OLLAMA_TEST/stdout.txt" ] || [ -s "$OLLAMA_TEST/stderr.txt" ]; then
+    bad "ollama success: unexpected helper stdout/stderr"
+else
+    ok "ollama success: helper stdout/stderr empty"
+fi
+if grep -Fq "$TRANSCRIPT_OLLAMA" "$OLLAMA_TEST/stdout.txt" "$OLLAMA_TEST/stderr.txt" \
+        "$ARGV" 2>/dev/null; then
+    bad "ollama success: transcript leaked to argv/stdout/stderr"
+else
+    ok "ollama success: no transcript in argv/stdout/stderr"
+fi
+if [ ! -e "$out.ollama-req" ] && [ ! -e "$out.ollama-resp" ]; then
+    ok "ollama success: request/response temp files removed"
+else
+    bad "ollama success: request/response temp files left behind"
+fi
+if [ -f "$out.meta" ] && [ "$(cat "$out.meta")" = "result=ollama" ] && \
+   [ "$(stat -f '%Lp' "$out.meta" 2>/dev/null)" = "600" ]; then
+    ok "ollama success: metadata sidecar result=ollama mode 600"
+else
+    bad "ollama success: metadata sidecar missing/wrong [$(cat "$out.meta" 2>/dev/null)]"
+fi
+rm -f "$out.meta"
+if [ "$(cat "$OLLAMA_TEST/req.mode" 2>/dev/null)" = "600" ]; then
+    ok "ollama success: request file mode is 600"
+else
+    bad "ollama success: request file mode is [$(cat "$OLLAMA_TEST/req.mode" 2>/dev/null)]"
+fi
+if [ "$(cat "$OLLAMA_TEST/resp.mode" 2>/dev/null)" = "600" ]; then
+    ok "ollama success: response file mode is 600"
+else
+    bad "ollama success: response file mode is [$(cat "$OLLAMA_TEST/resp.mode" 2>/dev/null)]"
+fi
+if [ -f "$ARGV" ]; then
+    if [ "$(sed -n '1p' "$ARGV" 2>/dev/null)" = "-q" ]; then
+        ok "ollama args: -q is argv[1] (ignores ~/.curlrc)"
+    else
+        bad "ollama args: -q is not argv[1] [$(sed -n '1p' "$ARGV" 2>/dev/null)]"
+    fi
+    for flag in --silent --show-error --fail; do
+        if grep -Fxq -e "$flag" "$ARGV"; then
+            ok "ollama args: $flag"
+        else
+            bad "ollama args: missing $flag"
+        fi
+    done
+    for flag in -L --location; do
+        if grep -Fxq -e "$flag" "$ARGV"; then
+            bad "ollama args: forbidden redirect flag present: $flag"
+        else
+            ok "ollama args: no $flag"
+        fi
+    done
+    check_ollama_arg "$ARGV" "--noproxy" "*" "noproxy *"
+    check_ollama_arg "$ARGV" "--proto" "=http" "http-only protocol"
+    check_ollama_arg "$ARGV" "--max-redirs" "0" "no redirects"
+    check_ollama_arg "$ARGV" "--connect-timeout" "3" "connect timeout 3s"
+    check_ollama_arg "$ARGV" "--max-time" "11.250" "internal max-time under 15s timeout"
+    check_ollama_arg "$ARGV" "-H" "Content-Type: application/json" "JSON content type"
+    check_ollama_arg "$ARGV" "--data-binary" "@$out.ollama-req" "request file passed via @file"
+    if grep -Fxq -e 'http://127.0.0.1:11434/api/chat' "$ARGV"; then
+        ok "ollama args: loopback /api/chat endpoint"
+    else
+        bad "ollama args: missing loopback /api/chat endpoint"
+    fi
+else
+    bad "ollama success: stub did not log argv"
+fi
+if [ -f "$REQ_COPY" ] && perl -MJSON::PP -MEncode=encode_utf8 -e '
+    use utf8;
+    local $/; open my $fh, "<:raw", $ARGV[0] or exit 1; my $raw = <$fh>; close $fh;
+    my $j = eval { decode_json($raw) } or exit 1;
+    exit 1 unless ref($j) eq "HASH";
+    exit 1 unless ($j->{model} // "") eq "qwen3:8b";
+    exit 1 unless ref($j->{messages}) eq "ARRAY" && @{$j->{messages}} == 2;
+    my $sys = $j->{messages}[0]; my $usr = $j->{messages}[1];
+    exit 1 unless ref($sys) eq "HASH" && ref($usr) eq "HASH";
+    exit 1 unless ($sys->{role} // "") eq "system" && ($usr->{role} // "") eq "user";
+    exit 1 unless encode_utf8($usr->{content} // "") eq $ARGV[1];
+    exit 1 unless ($sys->{content} // "") =~ /редактор/;
+    exit 1 unless ($sys->{content} // "") =~ /слова-паразиты/;
+    exit 1 unless exists $j->{stream} && !$j->{stream};
+    exit 1 unless exists $j->{think} && !$j->{think};
+    exit 1 unless ref($j->{options}) eq "HASH";
+    exit 1 unless defined $j->{options}{temperature} && $j->{options}{temperature} == 0;
+    exit 1 unless defined $j->{options}{num_predict} && $j->{options}{num_predict} == 256;
+' "$REQ_COPY" "$TRANSCRIPT_OLLAMA"; then
+    ok "ollama request JSON: model/messages/system/user/stream/think/options"
+else
+    bad "ollama request JSON: missing fields or invalid JSON"
+fi
+
+# English system prompt uses the same llama editor prompt.
+printf '%s' 'uh, hello world' > "$OLLAMA_TEST/en-in.txt"
+EN_OUT="$OLLAMA_TEST/en-out.txt"
+EN_REQ="$OLLAMA_TEST/en-req.json"
+rm -f "$EN_OUT" "$EN_OUT.ollama-req" "$EN_OUT.ollama-resp" "$EN_OUT.meta" "$EN_REQ"
+if env SMERSH_CURL_BIN="$STUBS/curl_ok.sh" \
+        SMERSH_OLLAMA_URL="http://127.0.0.1:11434" STUB_REQ_COPY="$EN_REQ" \
+        STUB_OUTPUT='{"message":{"content":"Hello world."}}' \
+        "$HELPER" --provider ollama --model light --lang en \
+        --input "$OLLAMA_TEST/en-in.txt" --output "$EN_OUT" --timeout 15 \
+        --ollama-model qwen3:8b >/dev/null 2>&1 && \
+   [ -f "$EN_REQ" ] && perl -MJSON::PP -e '
+    local $/; open my $fh, "<:raw", $ARGV[0] or exit 1; my $raw = <$fh>; close $fh;
+    my $j = eval { decode_json($raw) } or exit 1;
+    my $sys = $j->{messages}[0]{content} // "";
+    my $usr = $j->{messages}[1]{content} // "";
+    exit 1 unless $sys =~ /editor of spoken text/ && $sys =~ /filler words/;
+    exit 1 if $sys =~ /редактор/;
+    exit 1 unless $usr eq "uh, hello world";
+' "$EN_REQ"; then
+    ok "ollama request JSON: English system prompt for lang=en"
+else
+    bad "ollama request JSON: English system prompt check failed"
+fi
+rm -f "$EN_OUT.meta"
+
+# Request escaping: quotes, backslashes, newlines and UTF-8 are preserved.
+TRANSCRIPT_ESCAPE=$'Он сказал: "да" \\ путь\nэээ, тест.'
+printf '%s' "$TRANSCRIPT_ESCAPE" > "$OLLAMA_TEST/escape-in.txt"
+ESC_OUT="$OLLAMA_TEST/escape-out.txt"
+ESC_REQ="$OLLAMA_TEST/escape-req.json"
+rm -f "$ESC_OUT" "$ESC_OUT.ollama-req" "$ESC_OUT.ollama-resp" "$ESC_OUT.meta" "$ESC_REQ"
+if env SMERSH_CURL_BIN="$STUBS/curl_ok.sh" \
+        SMERSH_OLLAMA_URL="http://127.0.0.1:11434" STUB_REQ_COPY="$ESC_REQ" \
+        STUB_OUTPUT='{"message":{"content":"Очищено: «да»."}}' \
+        "$HELPER" --provider ollama --model light --lang ru \
+        --input "$OLLAMA_TEST/escape-in.txt" --output "$ESC_OUT" --timeout 15 \
+        --ollama-model qwen3:8b >/dev/null 2>&1; then
+    ok "ollama escape request: helper exit 0"
+else
+    bad "ollama escape request: helper failed"
+fi
+if [ -f "$ESC_REQ" ] && perl -MJSON::PP -MEncode=encode_utf8 -e '
+    local $/; open my $fh, "<:raw", $ARGV[0] or exit 1; my $raw = <$fh>; close $fh;
+    my $j = eval { decode_json($raw) } or exit 1;
+    my $usr = $j->{messages}[1]{content} // "";
+    exit 1 unless encode_utf8($usr) eq $ARGV[1];
+' "$ESC_REQ" "$TRANSCRIPT_ESCAPE"; then
+    ok "ollama escape request: JSON round-trips quotes/backslash/newline/UTF-8"
+else
+    bad "ollama escape request: JSON escaping mismatch"
+fi
+if [ -f "$ESC_REQ" ] && grep -Fq 'Он сказал' "$ESC_REQ" && \
+   grep -Fq '\"да\"' "$ESC_REQ"; then
+    ok "ollama escape request: UTF-8 preserved and quotes escaped"
+else
+    bad "ollama escape request: raw request escaping/UTF-8 check failed"
+fi
+if [ -f "$ESC_OUT.meta" ] && [ "$(cat "$ESC_OUT.meta")" = "result=ollama" ] && \
+   [ ! -e "$ESC_OUT.ollama-req" ] && [ ! -e "$ESC_OUT.ollama-resp" ]; then
+    ok "ollama escape request: result=ollama and temp files cleaned"
+else
+    bad "ollama escape request: metadata/temp cleanup failed"
+fi
+rm -f "$ESC_OUT.meta"
+
+# Response unescaping incl. surrogate pairs and slash/quote/backslash/newline.
+cat > "$OLLAMA_TEST/resp-escape.json" <<'EOF'
+{"message":{"content":"\u041f\u0440\u0438\u0432\u0435\u0442 \ud83d\udc4b \"ok\" \\ \/ \nline2"}}
+EOF
+printf '%s' $'Привет 👋 "ok" \\ / \nline2' > "$OLLAMA_TEST/escape-expected.txt"
+RESP_OUT="$OLLAMA_TEST/resp-out.txt"
+rm -f "$RESP_OUT" "$RESP_OUT.ollama-req" "$RESP_OUT.ollama-resp" "$RESP_OUT.meta"
+if env SMERSH_CURL_BIN="$STUBS/curl_ok.sh" \
+        SMERSH_OLLAMA_URL="http://127.0.0.1:11434" \
+        STUB_RESPONSE_FILE="$OLLAMA_TEST/resp-escape.json" \
+        "$HELPER" --provider ollama --model light --lang ru \
+        --input "$OLLAMA_TEST/in.txt" --output "$RESP_OUT" --timeout 15 \
+        --ollama-model qwen3:8b >/dev/null 2>&1; then
+    ok "ollama response unescape: helper exit 0"
+else
+    bad "ollama response unescape: helper failed"
+fi
+if cmp -s "$RESP_OUT" "$OLLAMA_TEST/escape-expected.txt"; then
+    ok "ollama response unescape: \\uXXXX surrogate pairs and escapes decoded"
+else
+    bad "ollama response unescape: got [$(cat "$RESP_OUT" 2>/dev/null)]"
+fi
+if [ -f "$RESP_OUT.meta" ] && [ "$(cat "$RESP_OUT.meta")" = "result=ollama" ]; then
+    ok "ollama response unescape: metadata result=ollama"
+else
+    bad "ollama response unescape: metadata missing or wrong"
+fi
+rm -f "$RESP_OUT.meta"
+
+# Ollama content is not an EOG stream; [end of text] must not be stripped.
+EOG_OUT="$OLLAMA_TEST/ollama-eog-out.txt"
+printf '%s' 'Очищено. [end of text]' > "$OLLAMA_TEST/ollama-eog-expected.txt"
+rm -f "$EOG_OUT" "$EOG_OUT.ollama-req" "$EOG_OUT.ollama-resp" "$EOG_OUT.meta"
+if env SMERSH_CURL_BIN="$STUBS/curl_ok.sh" \
+        SMERSH_OLLAMA_URL="http://127.0.0.1:11434" \
+        STUB_OUTPUT='{"message":{"content":"Очищено. [end of text]"}}' \
+        "$HELPER" --provider ollama --model light --lang ru \
+        --input "$OLLAMA_TEST/in.txt" --output "$EOG_OUT" --timeout 15 \
+        --ollama-model qwen3:8b >/dev/null 2>&1; then
+    if cmp -s "$EOG_OUT" "$OLLAMA_TEST/ollama-eog-expected.txt" && \
+       [ -f "$EOG_OUT.meta" ] && [ "$(cat "$EOG_OUT.meta")" = "result=ollama" ]; then
+        ok "ollama output: [end of text] is preserved (not stripped)"
+    else
+        bad "ollama output: [end of text] was altered or metadata wrong"
+    fi
+else
+    bad "ollama output: [end of text] test failed"
+fi
+rm -f "$EOG_OUT.meta"
+
+# Accepted loopback URL overrides (localhost, IPv6, alternate port).
+for test_url in "http://localhost:11434" "http://localhost" \
+        "http://[::1]:11434" "http://[::1]" \
+        "http://127.0.0.1:9999"; do
+    url_out="$OLLAMA_TEST/url-out.txt"
+    url_argv="$OLLAMA_TEST/url-argv.txt"
+    rm -f "$url_out" "$url_out.ollama-req" "$url_out.ollama-resp" "$url_out.meta" "$url_argv"
+    if env SMERSH_CURL_BIN="$STUBS/curl_ok.sh" SMERSH_OLLAMA_URL="$test_url" \
+            STUB_ARGV_LOG="$url_argv" \
+            STUB_OUTPUT='{"message":{"content":"Ответ."}}' \
+            "$HELPER" --provider ollama --model light --lang ru \
+            --input "$OLLAMA_TEST/in.txt" --output "$url_out" --timeout 15 \
+            --ollama-model qwen3:8b >/dev/null 2>&1 && \
+       [ "$(cat "$url_out" 2>/dev/null)" = "Ответ." ] && \
+       [ -f "$url_out.meta" ] && [ "$(cat "$url_out.meta")" = "result=ollama" ] && \
+       grep -Fxq -e "$test_url/api/chat" "$url_argv"; then
+        ok "ollama URL accepted: $test_url"
+    else
+        bad "ollama URL accepted check failed: $test_url"
+    fi
+    rm -f "$url_out.meta"
+done
+
+# Model-name boundary: exactly 128 UTF-8 bytes is accepted and preserved in
+# the request JSON; 129 bytes is rejected.
+B128_OUT="$OLLAMA_TEST/boundary-128-out.txt"
+B128_REQ="$OLLAMA_TEST/boundary-128-req.json"
+B128_ARGV="$OLLAMA_TEST/boundary-128-argv.txt"
+rm -f "$B128_OUT" "$B128_OUT.ollama-req" "$B128_OUT.ollama-resp" "$B128_OUT.meta" \
+    "$B128_REQ" "$B128_ARGV"
+if env SMERSH_CURL_BIN="$STUBS/curl_ok.sh" SMERSH_OLLAMA_URL="http://127.0.0.1:11434" \
+        STUB_ARGV_LOG="$B128_ARGV" STUB_REQ_COPY="$B128_REQ" \
+        STUB_OUTPUT='{"message":{"content":"Ответ."}}' \
+        "$HELPER" --provider ollama --model light --lang ru \
+        --input "$OLLAMA_TEST/in.txt" --output "$B128_OUT" --timeout 15 \
+        --ollama-model "$MODEL_128" >/dev/null 2>&1; then
+    if [ -f "$B128_REQ" ] && grep -Fq "\"model\":\"$MODEL_128\"" "$B128_REQ" && \
+       [ "$(cat "$B128_OUT" 2>/dev/null)" = "Ответ." ] && \
+       [ -f "$B128_OUT.meta" ] && [ "$(cat "$B128_OUT.meta")" = "result=ollama" ]; then
+        ok "ollama model boundary: 128-byte name accepted and sent in request JSON"
+    else
+        bad "ollama model boundary: 128-byte name not preserved in request/output"
+    fi
+else
+    bad "ollama model boundary: 128-byte model helper failed"
+fi
+rm -f "$B128_OUT.meta"
+
+check_ollama_fallback() {
+    local name="$1" input="$2" expected="$3" expected_reason="$4" \
+          curl_bin="$5" base_url="$6" model="$7"
+    shift 7
+    local in="$OLLAMA_TEST/fb-in.txt" out="$OLLAMA_TEST/fb-out.txt"
+    local marker="$OLLAMA_TEST/fb-called.txt"
+    printf '%s' "$input" > "$in"
+    printf '%s' "$expected" > "$OLLAMA_TEST/fb-expected.txt"
+    printf 'result=rules\nfallback=%s\n' "$expected_reason" > "$OLLAMA_TEST/fb-expected-meta.txt"
+    rm -f "$out" "$out.ollama-req" "$out.ollama-resp" "$out.meta" "$marker" \
+        "$OLLAMA_TEST/fb-stdout.txt" "$OLLAMA_TEST/fb-stderr.txt"
+    local rc
+    if [ "$model" = "__OMIT__" ]; then
+        env SMERSH_CURL_BIN="$curl_bin" SMERSH_OLLAMA_URL="$base_url" \
+            STUB_CALLED_FILE="$marker" "$@" \
+            "$HELPER" --provider ollama --model light --lang ru \
+            --input "$in" --output "$out" --timeout 15 \
+            >"$OLLAMA_TEST/fb-stdout.txt" 2>"$OLLAMA_TEST/fb-stderr.txt"
+        rc=$?
+    else
+        env SMERSH_CURL_BIN="$curl_bin" SMERSH_OLLAMA_URL="$base_url" \
+            STUB_CALLED_FILE="$marker" "$@" \
+            "$HELPER" --provider ollama --model light --lang ru \
+            --input "$in" --output "$out" --timeout 15 --ollama-model "$model" \
+            >"$OLLAMA_TEST/fb-stdout.txt" 2>"$OLLAMA_TEST/fb-stderr.txt"
+        rc=$?
+    fi
+    if [ "$rc" -ne 0 ]; then
+        bad "ollama fallback $name: non-zero exit ($rc)"
+        rm -f "$out.meta"
+        return
+    fi
+    if [ -s "$OLLAMA_TEST/fb-stdout.txt" ] || [ -s "$OLLAMA_TEST/fb-stderr.txt" ]; then
+        bad "ollama fallback $name: unexpected helper stdout/stderr"
+    elif ! cmp -s "$out" "$OLLAMA_TEST/fb-expected.txt"; then
+        bad "ollama fallback $name: got [$(cat "$out" 2>/dev/null)] expected [$expected]"
+    elif [ -e "$out.ollama-req" ] || [ -e "$out.ollama-resp" ]; then
+        bad "ollama fallback $name: request/response temp files left behind"
+    elif [ ! -f "$out.meta" ] || ! cmp -s "$out.meta" "$OLLAMA_TEST/fb-expected-meta.txt"; then
+        bad "ollama fallback $name: metadata mismatch [$(cat "$out.meta" 2>/dev/null)] expected reason=$expected_reason"
+    else
+        ok "ollama fallback $name (reason=$expected_reason)"
+    fi
+    rm -f "$out.meta"
+}
+
+OLLAMA_OK_CURL="$STUBS/curl_ok.sh"
+OLLAMA_URL="http://127.0.0.1:11434"
+OLLAMA_MODEL="qwen3:8b"
+
+check_ollama_fallback "missing model (empty)" "$TRANSCRIPT_OLLAMA" "$EXPECTED_OLLAMA_RULES" \
+    "ollama_model_missing" "$OLLAMA_OK_CURL" "$OLLAMA_URL" ""
+if [ -e "$OLLAMA_TEST/fb-called.txt" ]; then bad "ollama fallback missing model: curl was spawned"; else ok "ollama fallback missing model: curl not spawned"; fi
+
+check_ollama_fallback "missing model (omitted arg)" "$TRANSCRIPT_OLLAMA" "$EXPECTED_OLLAMA_RULES" \
+    "ollama_model_missing" "$OLLAMA_OK_CURL" "$OLLAMA_URL" "__OMIT__"
+if [ -e "$OLLAMA_TEST/fb-called.txt" ]; then bad "ollama fallback omitted model: curl was spawned"; else ok "ollama fallback omitted model: curl not spawned"; fi
+
+LONG_OLLAMA_MODEL="$MODEL_129"
+check_ollama_fallback "model too long (129 bytes)" "$TRANSCRIPT_OLLAMA" "$EXPECTED_OLLAMA_RULES" \
+    "ollama_model_invalid" "$OLLAMA_OK_CURL" "$OLLAMA_URL" "$LONG_OLLAMA_MODEL"
+if [ -e "$OLLAMA_TEST/fb-called.txt" ]; then bad "ollama fallback model 129: curl was spawned"; else ok "ollama fallback model 129: curl not spawned"; fi
+check_ollama_fallback "model control char" "$TRANSCRIPT_OLLAMA" "$EXPECTED_OLLAMA_RULES" \
+    "ollama_model_invalid" "$OLLAMA_OK_CURL" "$OLLAMA_URL" $'bad\tmodel'
+if [ -e "$OLLAMA_TEST/fb-called.txt" ]; then bad "ollama fallback invalid model: curl was spawned"; else ok "ollama fallback invalid model: curl not spawned"; fi
+
+check_ollama_fallback "non-loopback URL" "$TRANSCRIPT_OLLAMA" "$EXPECTED_OLLAMA_RULES" \
+    "ollama_url_rejected" "$OLLAMA_OK_CURL" "http://192.168.1.5:11434" "$OLLAMA_MODEL"
+if [ -e "$OLLAMA_TEST/fb-called.txt" ]; then bad "ollama fallback non-loopback: curl was spawned"; else ok "ollama fallback non-loopback: curl not spawned"; fi
+check_ollama_fallback "https URL" "$TRANSCRIPT_OLLAMA" "$EXPECTED_OLLAMA_RULES" \
+    "ollama_url_rejected" "$OLLAMA_OK_CURL" "https://127.0.0.1:11434" "$OLLAMA_MODEL"
+check_ollama_fallback "URL with path" "$TRANSCRIPT_OLLAMA" "$EXPECTED_OLLAMA_RULES" \
+    "ollama_url_rejected" "$OLLAMA_OK_CURL" "http://127.0.0.1:11434/api" "$OLLAMA_MODEL"
+check_ollama_fallback "bare IPv6 loopback" "$TRANSCRIPT_OLLAMA" "$EXPECTED_OLLAMA_RULES" \
+    "ollama_url_rejected" "$OLLAMA_OK_CURL" "http://::1" "$OLLAMA_MODEL"
+if [ -e "$OLLAMA_TEST/fb-called.txt" ]; then bad "ollama fallback bare IPv6: curl was spawned"; else ok "ollama fallback bare IPv6: curl not spawned"; fi
+check_ollama_fallback "bare IPv6 loopback with port" "$TRANSCRIPT_OLLAMA" "$EXPECTED_OLLAMA_RULES" \
+    "ollama_url_rejected" "$OLLAMA_OK_CURL" "http://::1:11434" "$OLLAMA_MODEL"
+if [ -e "$OLLAMA_TEST/fb-called.txt" ]; then bad "ollama fallback bare IPv6 port: curl was spawned"; else ok "ollama fallback bare IPv6 port: curl not spawned"; fi
+
+check_ollama_fallback "curl missing" "$TRANSCRIPT_OLLAMA" "$EXPECTED_OLLAMA_RULES" \
+    "ollama_curl_missing" "$OLLAMA_TEST/no-such-curl" "$OLLAMA_URL" "$OLLAMA_MODEL"
+if [ -e "$OLLAMA_TEST/fb-called.txt" ]; then bad "ollama fallback curl missing: marker found"; else ok "ollama fallback curl missing: no curl spawned"; fi
+check_ollama_fallback "curl nonzero" "$TRANSCRIPT_OLLAMA" "$EXPECTED_OLLAMA_RULES" \
+    "ollama_curl_failed" "$OLLAMA_OK_CURL" "$OLLAMA_URL" "$OLLAMA_MODEL" STUB_EXIT=1
+if [ -e "$OLLAMA_TEST/fb-called.txt" ]; then ok "ollama fallback curl nonzero: stub was spawned"; else bad "ollama fallback curl nonzero: stub was not spawned"; fi
+
+check_ollama_fallback "curl exit 28 timeout" "$TRANSCRIPT_OLLAMA" "$EXPECTED_OLLAMA_RULES" \
+    "ollama_timeout" "$OLLAMA_OK_CURL" "$OLLAMA_URL" "$OLLAMA_MODEL" STUB_EXIT=28
+if [ -e "$OLLAMA_TEST/fb-called.txt" ]; then ok "ollama fallback curl exit 28: stub was spawned"; else bad "ollama fallback curl exit 28: stub was not spawned"; fi
+
+check_ollama_fallback "error JSON" "$TRANSCRIPT_OLLAMA" "$EXPECTED_OLLAMA_RULES" \
+    "ollama_response_error" "$OLLAMA_OK_CURL" "$OLLAMA_URL" "$OLLAMA_MODEL" \
+    STUB_OUTPUT='{"error":"model not found"}'
+check_ollama_fallback "malformed JSON" "$TRANSCRIPT_OLLAMA" "$EXPECTED_OLLAMA_RULES" \
+    "ollama_response_invalid" "$OLLAMA_OK_CURL" "$OLLAMA_URL" "$OLLAMA_MODEL" \
+    STUB_OUTPUT='not json'
+check_ollama_fallback "missing content field" "$TRANSCRIPT_OLLAMA" "$EXPECTED_OLLAMA_RULES" \
+    "ollama_response_invalid" "$OLLAMA_OK_CURL" "$OLLAMA_URL" "$OLLAMA_MODEL" \
+    STUB_OUTPUT='{"done":true}'
+check_ollama_fallback "empty content" "$TRANSCRIPT_OLLAMA" "$EXPECTED_OLLAMA_RULES" \
+    "ollama_empty_output" "$OLLAMA_OK_CURL" "$OLLAMA_URL" "$OLLAMA_MODEL" \
+    STUB_OUTPUT='{"message":{"content":""}}'
+check_ollama_fallback "whitespace content" "$TRANSCRIPT_OLLAMA" "$EXPECTED_OLLAMA_RULES" \
+    "ollama_empty_output" "$OLLAMA_OK_CURL" "$OLLAMA_URL" "$OLLAMA_MODEL" \
+    STUB_OUTPUT='{"message":{"content":"   "}}'
+check_ollama_fallback "NUL escape content" "$TRANSCRIPT_OLLAMA" "$EXPECTED_OLLAMA_RULES" \
+    "ollama_response_invalid" "$OLLAMA_OK_CURL" "$OLLAMA_URL" "$OLLAMA_MODEL" \
+    STUB_OUTPUT='{"message":{"content":"ok\u0000x"}}'
+printf '{"message":{"content":"ok\000x"}}' > "$OLLAMA_TEST/raw-nul.json"
+check_ollama_fallback "raw NUL response" "$TRANSCRIPT_OLLAMA" "$EXPECTED_OLLAMA_RULES" \
+    "ollama_response_invalid" "$OLLAMA_OK_CURL" "$OLLAMA_URL" "$OLLAMA_MODEL" \
+    STUB_RESPONSE_FILE="$OLLAMA_TEST/raw-nul.json"
+printf '{"message":{"content":"ok \377"}}' > "$OLLAMA_TEST/bad-utf8.json"
+check_ollama_fallback "invalid UTF-8 response" "$TRANSCRIPT_OLLAMA" "$EXPECTED_OLLAMA_RULES" \
+    "ollama_response_invalid" "$OLLAMA_OK_CURL" "$OLLAMA_URL" "$OLLAMA_MODEL" \
+    STUB_RESPONSE_FILE="$OLLAMA_TEST/bad-utf8.json"
+
+check_ollama_fallback "artifact content" "$TRANSCRIPT_OLLAMA" "$EXPECTED_OLLAMA_RULES" \
+    "ollama_artifact" "$OLLAMA_OK_CURL" "$OLLAMA_URL" "$OLLAMA_MODEL" \
+    STUB_OUTPUT='{"message":{"content":"<think>думаю</think>привет"}}'
+check_ollama_fallback "no letter or digit content" "$TRANSCRIPT_OLLAMA" "$EXPECTED_OLLAMA_RULES" \
+    "ollama_invalid_output" "$OLLAMA_OK_CURL" "$OLLAMA_URL" "$OLLAMA_MODEL" \
+    STUB_OUTPUT='{"message":{"content":"... !!!"}}'
+{
+    printf '{"message":{"content":"'
+    head -c 4096 /dev/zero | tr '\0' 'x'
+    printf '"}}'
+} > "$OLLAMA_TEST/long-content.json"
+check_ollama_fallback "too-long content" "$TRANSCRIPT_OLLAMA" "$EXPECTED_OLLAMA_RULES" \
+    "ollama_too_long" "$OLLAMA_OK_CURL" "$OLLAMA_URL" "$OLLAMA_MODEL" \
+    STUB_RESPONSE_FILE="$OLLAMA_TEST/long-content.json"
+
+LONG_SHORT_IN="Ну, эээ, это длинный надиктованный текст для проверки короткого ответа модели."
+LONG_SHORT_RULES="Ну, это длинный надиктованный текст для проверки короткого ответа модели."
+check_ollama_fallback "too-short content for long input" "$LONG_SHORT_IN" "$LONG_SHORT_RULES" \
+    "ollama_too_short" "$OLLAMA_OK_CURL" "$OLLAMA_URL" "$OLLAMA_MODEL" \
+    STUB_OUTPUT='{"message":{"content":"Да."}}'
+
+head -c 2097153 /dev/zero | tr '\0' 'x' > "$OLLAMA_TEST/large-response.json"
+check_ollama_fallback "response over 2MB cap" "$TRANSCRIPT_OLLAMA" "$EXPECTED_OLLAMA_RULES" \
+    "ollama_response_too_large" "$OLLAMA_OK_CURL" "$OLLAMA_URL" "$OLLAMA_MODEL" \
+    STUB_RESPONSE_FILE="$OLLAMA_TEST/large-response.json"
+
+# Input over the 8000-byte cap falls back without spawning curl.
+OLLAMA_LONG_OUT="$OLLAMA_TEST/long-out.txt"
+OLLAMA_LONG_MARKER="$OLLAMA_TEST/long-called.txt"
+OLLAMA_LONG_META="$OLLAMA_TEST/long-expected-meta.txt"
+printf 'result=rules\nfallback=ollama_input_too_long\n' > "$OLLAMA_LONG_META"
+rm -f "$OLLAMA_LONG_OUT" "$OLLAMA_LONG_OUT.ollama-req" "$OLLAMA_LONG_OUT.ollama-resp" \
+    "$OLLAMA_LONG_OUT.meta" "$OLLAMA_LONG_MARKER"
+if env SMERSH_CURL_BIN="$OLLAMA_OK_CURL" SMERSH_OLLAMA_URL="$OLLAMA_URL" \
+        STUB_CALLED_FILE="$OLLAMA_LONG_MARKER" \
+        "$HELPER" --provider ollama --model light --lang ru \
+        --input "$LONG_IN" --output "$OLLAMA_LONG_OUT" --timeout 15 \
+        --ollama-model "$OLLAMA_MODEL" >/dev/null 2>&1; then
+    if cmp -s "$OLLAMA_LONG_OUT" "$LONG_RULES_OUT" && \
+       [ -f "$OLLAMA_LONG_OUT.meta" ] && cmp -s "$OLLAMA_LONG_OUT.meta" "$OLLAMA_LONG_META" && \
+       [ ! -e "$OLLAMA_LONG_MARKER" ] && \
+       [ ! -e "$OLLAMA_LONG_OUT.ollama-req" ] && [ ! -e "$OLLAMA_LONG_OUT.ollama-resp" ]; then
+        ok "ollama fallback long input over 8000-byte cap -> rules (reason=ollama_input_too_long)"
+    else
+        bad "ollama fallback long input: output/meta/marker mismatch"
+    fi
+else
+    bad "ollama fallback long input: helper failed"
+fi
+rm -f "$OLLAMA_LONG_OUT.meta"
+
+# Timeout: internal 75% budget kills the sleeping curl stub and falls back.
+OLLAMA_TIMEOUT_OUT="$OLLAMA_TEST/timeout-out.txt"
+OLLAMA_TIMEOUT_EXPECTED="$OLLAMA_TEST/timeout-expected.txt"
+OLLAMA_TIMEOUT_PID="$OLLAMA_TEST/timeout.pid"
+OLLAMA_TIMEOUT_MARKER="$OLLAMA_TEST/timeout.called"
+printf '%s' "$EXPECTED_OLLAMA_RULES" > "$OLLAMA_TIMEOUT_EXPECTED"
+rm -f "$OLLAMA_TIMEOUT_OUT" "$OLLAMA_TIMEOUT_OUT.ollama-req" \
+    "$OLLAMA_TIMEOUT_OUT.ollama-resp" "$OLLAMA_TIMEOUT_OUT.meta" \
+    "$OLLAMA_TIMEOUT_PID" "$OLLAMA_TIMEOUT_MARKER" \
+    "$OLLAMA_TEST/timeout.stdout.txt" "$OLLAMA_TEST/timeout.stderr.txt"
+start_ts="$(date +%s)"
+if env SMERSH_CURL_BIN="$STUBS/curl_sleep.sh" SMERSH_OLLAMA_URL="$OLLAMA_URL" \
+        STUB_PIDFILE="$OLLAMA_TIMEOUT_PID" STUB_CALLED_FILE="$OLLAMA_TIMEOUT_MARKER" \
+        "$HELPER" --provider ollama --model light --lang ru \
+        --input "$OLLAMA_TEST/in.txt" --output "$OLLAMA_TIMEOUT_OUT" --timeout 2 \
+        --ollama-model "$OLLAMA_MODEL" \
+        >"$OLLAMA_TEST/timeout.stdout.txt" 2>"$OLLAMA_TEST/timeout.stderr.txt"; then
+    end_ts="$(date +%s)"
+    elapsed=$((end_ts - start_ts))
+    ok "ollama timeout: helper exit 0 after ${elapsed}s"
+    if cmp -s "$OLLAMA_TIMEOUT_OUT" "$OLLAMA_TIMEOUT_EXPECTED"; then
+        ok "ollama timeout: rules fallback output"
+    else
+        bad "ollama timeout: wrong fallback output [$(cat "$OLLAMA_TIMEOUT_OUT" 2>/dev/null)]"
+    fi
+    if [ -s "$OLLAMA_TIMEOUT_PID" ]; then
+        spid="$(tr -d '[:space:]' < "$OLLAMA_TIMEOUT_PID")"
+        if kill -0 "$spid" 2>/dev/null; then
+            bad "ollama timeout: sleeping curl stub $spid still running"
+        else
+            ok "ollama timeout: sleeping curl stub killed"
+        fi
+    else
+        bad "ollama timeout: stub did not record pid"
+    fi
+    if [ -f "$OLLAMA_TIMEOUT_OUT.meta" ] && \
+       [ "$(cat "$OLLAMA_TIMEOUT_OUT.meta")" = "result=rules"$'\n'"fallback=ollama_timeout" ]; then
+        ok "ollama timeout: metadata result=rules fallback=ollama_timeout"
+    else
+        bad "ollama timeout: metadata missing or wrong [$(cat "$OLLAMA_TIMEOUT_OUT.meta" 2>/dev/null)]"
+    fi
+    rm -f "$OLLAMA_TIMEOUT_OUT.meta"
+    if [ "$elapsed" -le 5 ]; then
+        ok "ollama timeout: completed quickly"
+    else
+        bad "ollama timeout: took ${elapsed}s (internal timeout not enforced)"
+    fi
+    if [ ! -e "$OLLAMA_TIMEOUT_OUT.ollama-req" ] && [ ! -e "$OLLAMA_TIMEOUT_OUT.ollama-resp" ]; then
+        ok "ollama timeout: request/response temp files removed"
+    else
+        bad "ollama timeout: temp files left behind"
+    fi
+    if [ -s "$OLLAMA_TEST/timeout.stdout.txt" ] || [ -s "$OLLAMA_TEST/timeout.stderr.txt" ]; then
+        bad "ollama timeout: unexpected helper stdout/stderr"
+    else
+        ok "ollama timeout: helper stdout/stderr empty"
+    fi
+else
+    bad "ollama timeout: helper exited non-zero"
+fi
+if [ -e "$OLLAMA_TIMEOUT_MARKER" ]; then
+    ok "ollama timeout: curl stub was spawned"
+else
+    bad "ollama timeout: curl stub was not spawned"
+fi
+
+if find "$TMP" \( -name '*.ollama-req' -o -name '*.ollama-resp' -o -name '*.meta' \) 2>/dev/null | grep -q .; then
+    bad "ollama direct: temp/meta files left behind"
+else
+    ok "ollama direct: no .ollama-req/.ollama-resp/.meta temp files left"
+fi
+if pgrep -f "$STUBS/curl" >/dev/null 2>&1; then
+    bad "ollama direct: leftover curl stub process"
+else
+    ok "ollama direct: no leftover curl stub processes"
+fi
+
+# ---------------------------------------------------------------------------
 # ---------------------------------------------------------------------------
 # Daemon integration stubs.
 # ---------------------------------------------------------------------------
@@ -1098,6 +1706,15 @@ start_daemon() {
     fi
     if [ -n "${CASE_LLAMA_CHILD_PIDFILE:-}" ]; then
         env_args+=(STUB_CHILD_PIDFILE="$CASE_LLAMA_CHILD_PIDFILE")
+    fi
+    if [ -n "${CASE_CURL_BIN:-}" ]; then
+        env_args+=(SMERSH_CURL_BIN="$CASE_CURL_BIN")
+    fi
+    if [ -n "${CASE_CURL_REQ_COPY:-}" ]; then
+        env_args+=(STUB_REQ_COPY="$CASE_CURL_REQ_COPY")
+    fi
+    if [ -n "${CASE_OLLAMA_URL:-}" ]; then
+        env_args+=(SMERSH_OLLAMA_URL="$CASE_OLLAMA_URL")
     fi
     env "${env_args[@]}" "$DAEMON" >"$dir/daemon.out" 2>"$dir/daemon.err" &
     DAEMON_PID=$!
@@ -1718,11 +2335,15 @@ if run_dictation "$CASE_DIR" "$pid" && wait_for_result "$CASE_DIR" "$pid"; then
     else
         bad "llama-daemon: missing --timeout 15 in helper args"
     fi
-    if grep -Fq -e '--provider' "$CASE_DIR/helper.args" 2>/dev/null && \
-       grep -Fq -e 'llama' "$CASE_DIR/helper.args" 2>/dev/null; then
+    if grep -A1 -Fx -e '--provider' "$CASE_DIR/helper.args" 2>/dev/null | grep -Fxq -e 'llama'; then
         ok "llama-daemon: passes provider=llama to smersh-llm"
     else
         bad "llama-daemon: helper args missing provider llama"
+    fi
+    if grep -Fxq -e '--ollama-model' "$CASE_DIR/helper.args" 2>/dev/null; then
+        ok "llama-daemon: passes --ollama-model always"
+    else
+        bad "llama-daemon: helper args missing --ollama-model"
     fi
     if [ -f "$CASE_DIR/llama.args" ] && \
        grep -Fq -e "$LLM_MODELS/Qwen3.5-2B-Q4_K_M.gguf" "$CASE_DIR/llama.args"; then
@@ -1886,6 +2507,163 @@ else
     stop_daemon
 fi
 unset CASE_POST_HELPER CASE_LLAMA_BIN CASE_LLM_MODEL_DIR CASE_LLAMA_CHILD_PIDFILE
+
+# (t) Daemon integration with provider=ollama and stub curl via real helper.
+CASE_DIR="$TMP/case-t"
+write_config "$CASE_DIR" "post_enabled=1" "post_provider=ollama" \
+    "post_model=light" "post_ollama_model=qwen3:8b" "post_timeout=15"
+CASE_POST_HELPER="$STUBS/post_wrapper.sh"
+CASE_CURL_BIN="$STUBS/curl_ok.sh"
+CASE_OLLAMA_URL="http://127.0.0.1:11434"
+CASE_LLAMA_ARGV_LOG="$CASE_DIR/curl.args"
+CASE_LLAMA_OUTPUT='{"model":"qwen3:8b","message":{"role":"assistant","content":"Очищенный ollama текст."},"done":true}'
+CASE_TRANSCRIPT="Ну, эээ, ollama."
+start_daemon "$CASE_DIR"
+pid="$DAEMON_PID"
+if run_dictation "$CASE_DIR" "$pid" && wait_for_result "$CASE_DIR" "$pid"; then
+    ok "ollama-daemon: transcription completed"
+    expect_final_text "$CASE_DIR" "Очищенный ollama текст." "ollama-daemon"
+    log="$CASE_DIR/home/.local/state/smersh/smersh.log"
+    if grep -Fq 'post-processing finished (provider=ollama, model=light' "$log" && \
+       grep -Fq 'result=ollama' "$log"; then
+        ok "ollama-daemon: ollama provider finished with result=ollama"
+    else
+        bad "ollama-daemon: completion log missing result=ollama"
+    fi
+    if grep -Fq "$CASE_TRANSCRIPT" "$log" "$CASE_DIR/curl.args" \
+            "$CASE_DIR/helper.args" "$CASE_DIR/daemon.out" "$CASE_DIR/daemon.err" 2>/dev/null; then
+        bad "ollama-daemon: transcript leaked into logs or argv"
+    else
+        ok "ollama-daemon: no transcript in logs or argv"
+    fi
+    if grep -Fxq -e '--provider' "$CASE_DIR/helper.args" 2>/dev/null && \
+       grep -Fxq -e 'ollama' "$CASE_DIR/helper.args" 2>/dev/null; then
+        ok "ollama-daemon: passes provider=ollama to smersh-llm"
+    else
+        bad "ollama-daemon: helper args missing provider ollama"
+    fi
+    if grep -A1 -Fx -e '--ollama-model' "$CASE_DIR/helper.args" 2>/dev/null | grep -Fxq -e 'qwen3:8b'; then
+        ok "ollama-daemon: passes --ollama-model qwen3:8b to smersh-llm"
+    else
+        bad "ollama-daemon: helper args missing --ollama-model qwen3:8b"
+    fi
+    if [ -f "$CASE_DIR/curl.args" ] && \
+       grep -Fxq -e 'http://127.0.0.1:11434/api/chat' "$CASE_DIR/curl.args"; then
+        ok "ollama-daemon: stub curl invoked with loopback /api/chat"
+    else
+        bad "ollama-daemon: curl args missing loopback /api/chat"
+    fi
+    stop_daemon
+    check_no_leftovers "$CASE_DIR" "ollama-daemon"
+else
+    bad "ollama-daemon: transcription did not complete (state=$(daemon_state "$CASE_DIR"))"
+    stop_daemon
+fi
+unset CASE_POST_HELPER CASE_CURL_BIN CASE_OLLAMA_URL CASE_LLAMA_ARGV_LOG CASE_LLAMA_OUTPUT
+
+# (u) Daemon integration with provider=ollama missing model: real helper writes
+# rules fallback metadata and daemon accepts the ollama_* reason token.
+CASE_DIR="$TMP/case-u"
+write_config "$CASE_DIR" "post_enabled=1" "post_provider=ollama" \
+    "post_model=light" "post_timeout=15"
+CASE_POST_HELPER="$HELPER"
+CASE_TRANSCRIPT="Ну, эээ, ollama fallback."
+start_daemon "$CASE_DIR"
+pid="$DAEMON_PID"
+if run_dictation "$CASE_DIR" "$pid" && wait_for_result "$CASE_DIR" "$pid"; then
+    ok "ollama-missing-model-daemon: transcription completed with rules fallback"
+    expect_final_text "$CASE_DIR" "Ну, ollama fallback." "ollama-missing-model-daemon"
+    log="$CASE_DIR/home/.local/state/smersh/smersh.log"
+    if grep -Fq 'post-processing rules fallback (provider=ollama' "$log" && \
+       grep -Fq 'reason=ollama_model_missing' "$log"; then
+        ok "ollama-missing-model-daemon: fallback reason metadata logged"
+    else
+        bad "ollama-missing-model-daemon: fallback reason metadata missing from log"
+    fi
+    if grep -Fq "$CASE_TRANSCRIPT" "$log" "$CASE_DIR/daemon.out" "$CASE_DIR/daemon.err" 2>/dev/null; then
+        bad "ollama-missing-model-daemon: transcript leaked into logs"
+    else
+        ok "ollama-missing-model-daemon: no transcript in logs"
+    fi
+    stop_daemon
+    check_no_leftovers "$CASE_DIR" "ollama-missing-model-daemon"
+else
+    bad "ollama-missing-model-daemon: daemon did not complete fallback (state=$(daemon_state "$CASE_DIR"))"
+    stop_daemon
+fi
+unset CASE_POST_HELPER
+
+# (v) 128-byte Ollama model name survives config -> daemon -> helper arg and
+# request JSON (config buffer must not truncate valid names).
+CASE_DIR="$TMP/case-v"
+write_config "$CASE_DIR" "post_enabled=1" "post_provider=ollama" \
+    "post_model=light" "post_ollama_model=$MODEL_128" "post_timeout=15"
+CASE_POST_HELPER="$STUBS/post_wrapper.sh"
+CASE_CURL_BIN="$STUBS/curl_ok.sh"
+CASE_OLLAMA_URL="http://127.0.0.1:11434"
+CASE_CURL_REQ_COPY="$CASE_DIR/request.json"
+CASE_LLAMA_ARGV_LOG="$CASE_DIR/curl.args"
+CASE_LLAMA_OUTPUT='{"model":"'"$MODEL_128"'","message":{"role":"assistant","content":"Очищенный текст."},"done":true}'
+CASE_TRANSCRIPT="Ну, эээ, граница."
+start_daemon "$CASE_DIR"
+pid="$DAEMON_PID"
+if run_dictation "$CASE_DIR" "$pid" && wait_for_result "$CASE_DIR" "$pid"; then
+    ok "ollama-model-128: transcription completed"
+    expect_final_text "$CASE_DIR" "Очищенный текст." "ollama-model-128"
+    if grep -A1 -Fx -e '--ollama-model' "$CASE_DIR/helper.args" 2>/dev/null | grep -Fxq -e "$MODEL_128"; then
+        ok "ollama-model-128: full 128-byte model passed to helper"
+    else
+        bad "ollama-model-128: helper arg missing/truncated 128-byte model"
+    fi
+    if [ -f "$CASE_DIR/request.json" ] && \
+       grep -Fq "\"model\":\"$MODEL_128\"" "$CASE_DIR/request.json"; then
+        ok "ollama-model-128: request JSON contains full 128-byte model"
+    else
+        bad "ollama-model-128: request JSON missing/truncated 128-byte model"
+    fi
+    stop_daemon
+    check_no_leftovers "$CASE_DIR" "ollama-model-128"
+else
+    bad "ollama-model-128: transcription did not complete (state=$(daemon_state "$CASE_DIR"))"
+    stop_daemon
+fi
+unset CASE_POST_HELPER CASE_CURL_BIN CASE_OLLAMA_URL CASE_LLAMA_ARGV_LOG \
+    CASE_LLAMA_OUTPUT CASE_CURL_REQ_COPY
+
+# (w) 129-byte Ollama model name in config is rejected by the helper (not
+# truncated to a valid 128-byte name) and falls back to rules.
+CASE_DIR="$TMP/case-w"
+write_config "$CASE_DIR" "post_enabled=1" "post_provider=ollama" \
+    "post_model=light" "post_ollama_model=$MODEL_129" "post_timeout=15"
+CASE_POST_HELPER="$HELPER"
+CASE_CURL_BIN="$STUBS/curl_ok.sh"
+CASE_OLLAMA_URL="http://127.0.0.1:11434"
+CASE_TRANSCRIPT="Ну, эээ, слишком длинная."
+start_daemon "$CASE_DIR"
+pid="$DAEMON_PID"
+if run_dictation "$CASE_DIR" "$pid" && wait_for_result "$CASE_DIR" "$pid"; then
+    ok "ollama-model-129: transcription completed with rules fallback"
+    expect_final_text "$CASE_DIR" "Ну, слишком длинная." "ollama-model-129"
+    log="$CASE_DIR/home/.local/state/smersh/smersh.log"
+    if grep -Fq 'post-processing rules fallback (provider=ollama' "$log" && \
+       grep -Fq 'reason=ollama_model_invalid' "$log"; then
+        ok "ollama-model-129: rejected with reason=ollama_model_invalid"
+    else
+        bad "ollama-model-129: fallback reason missing/wrong in log"
+    fi
+    if [ -e "$CASE_DIR/curl.args" ]; then
+        bad "ollama-model-129: curl was spawned despite invalid model"
+    else
+        ok "ollama-model-129: curl not spawned"
+    fi
+    stop_daemon
+    check_no_leftovers "$CASE_DIR" "ollama-model-129"
+else
+    bad "ollama-model-129: transcription did not complete (state=$(daemon_state "$CASE_DIR"))"
+    stop_daemon
+fi
+unset CASE_POST_HELPER CASE_CURL_BIN CASE_OLLAMA_URL CASE_LLAMA_ARGV_LOG \
+    CASE_LLAMA_OUTPUT CASE_CURL_REQ_COPY
 
 if [ "$FAIL" -eq 0 ]; then
     echo "POSTPROCESS TESTS: PASS"

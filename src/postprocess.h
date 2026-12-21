@@ -2,8 +2,8 @@
  * Local post-processing seam for the smersh-llm helper.
  *
  * The helper owns the provider dispatch table, the conservative rule-based
- * cleaner and the llama.cpp provider. Ollama arrives in M4; unavailable
- * providers fall back to the rule-based cleaner.
+ * cleaner, the llama.cpp provider and the optional loopback-only Ollama
+ * provider. Unavailable providers fall back to the rule-based cleaner.
  */
 #ifndef SMERSH_POSTPROCESS_H
 #define SMERSH_POSTPROCESS_H
@@ -52,14 +52,16 @@ char *postprocess_rules_clean(const char *input);
  * Runs the selected provider on `input`. If the provider is unavailable or
  * returns invalid output, falls back to the rule-based cleaner. `timeout` is
  * in seconds (used by LLM providers; at least 1); `output_path` is the
- * helper's --output path and is used for private `.prompt`/`.llama-out`
- * scratch files beside it. On success returns true and stores a malloc'd
- * string in `*out`. When `info` is non-NULL it receives the provider that
- * produced the returned text and, for a non-rules provider fallback, a fixed
- * `fallback_reason` token.
+ * helper's --output path and is used for private `.prompt`/`.llama-out` or
+ * `.ollama-req`/`.ollama-resp` scratch files beside it. `ollama_model` is
+ * the optional `--ollama-model` value (used only by the Ollama provider).
+ * On success returns true and stores a malloc'd string in `*out`. When
+ * `info` is non-NULL it receives the provider that produced the returned
+ * text and, for a non-rules provider fallback, a fixed `fallback_reason`
+ * token.
  */
 bool postprocess_run(PostProvider provider, PostModel model, const char *lang,
                      const char *input, int timeout_seconds, const char *output_path,
-                     PostRunInfo *info, char **out);
+                     const char *ollama_model, PostRunInfo *info, char **out);
 
 #endif

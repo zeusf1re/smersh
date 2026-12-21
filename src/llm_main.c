@@ -4,7 +4,7 @@
  * Usage:
  *   smersh-llm --provider <rules|llama|ollama> --model <light|smart>
  *              --lang <lang> --input <file> --output <file>
- *              [--timeout <seconds>]
+ *              [--timeout <seconds>] [--ollama-model <name>]
  *
  * Reads UTF-8 text from --input, runs the selected provider (llama/ollama
  * fall back to the rule-based cleaner when unavailable or invalid), and
@@ -110,6 +110,7 @@ int main(int argc, char **argv) {
     const char *lang_arg = NULL;
     const char *input_path = NULL;
     const char *output_path = NULL;
+    const char *ollama_model = NULL;
     int timeout_seconds = 15;
 
     for (int i = 1; i < argc; i++) {
@@ -124,6 +125,8 @@ int main(int argc, char **argv) {
             input_path = argv[++i];
         } else if (strcmp(arg, "--output") == 0 && i + 1 < argc) {
             output_path = argv[++i];
+        } else if (strcmp(arg, "--ollama-model") == 0 && i + 1 < argc) {
+            ollama_model = argv[++i];
         } else if (strcmp(arg, "--timeout") == 0 && i + 1 < argc) {
             const char *value = argv[++i];
             char *end = NULL;
@@ -164,7 +167,7 @@ int main(int argc, char **argv) {
     PostModel model = post_model_parse(model_arg);
     PostRunInfo info = {0};
     if (!postprocess_run(provider, model, lang_arg, input, timeout_seconds, output_path,
-                         &info, &output) || output == NULL) {
+                         ollama_model, &info, &output) || output == NULL) {
         fprintf(stderr, "smersh-llm: post-processing failed\n");
         free(input);
         return 4;

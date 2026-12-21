@@ -977,7 +977,8 @@ static bool append_suffix(const char *base, const char *suffix, char *dst, size_
     return n >= 0 && (size_t)n < cap;
 }
 
-static char *build_llama_prompt(const char *input, size_t input_len, const char *lang) {
+static const char *select_system_prompt(const char *input, size_t input_len,
+                                        const char *lang) {
     bool use_en;
     if (lang != NULL && strcmp(lang, "en") == 0) {
         use_en = true;
@@ -986,7 +987,11 @@ static char *build_llama_prompt(const char *input, size_t input_len, const char 
     } else {
         use_en = !contains_cyrillic(input, input_len);
     }
-    const char *sys = use_en ? LLAMA_SYSTEM_PROMPT_EN : LLAMA_SYSTEM_PROMPT_RU;
+    return use_en ? LLAMA_SYSTEM_PROMPT_EN : LLAMA_SYSTEM_PROMPT_RU;
+}
+
+static char *build_llama_prompt(const char *input, size_t input_len, const char *lang) {
+    const char *sys = select_system_prompt(input, input_len, lang);
     size_t sys_len = strlen(sys);
     static const char p0[] = "<|im_start|>system\n";
     static const char p1[] = "<|im_end|>\n<|im_start|>user\n";
@@ -1019,7 +1024,7 @@ static char *build_llama_prompt(const char *input, size_t input_len, const char 
     return prompt;
 }
 
-static bool write_llama_private_file(const char *path, const char *data, size_t len) {
+static bool write_private_temp_file(const char *path, const char *data, size_t len) {
     unlink(path);
     int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
     if (fd < 0) {
@@ -1046,7 +1051,7 @@ static bool write_llama_private_file(const char *path, const char *data, size_t 
     return ok;
 }
 
-static bool create_llama_private_file(const char *path) {
+static bool create_private_temp_file(const char *path) {
     unlink(path);
     int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
     if (fd < 0) {
@@ -1064,12 +1069,12 @@ static bool create_llama_private_file(const char *path) {
     return true;
 }
 
-static void unlink_llama_temp(const char *prompt_path, const char *out_path) {
-    if (prompt_path != NULL && prompt_path[0] != '\0') {
-        unlink(prompt_path);
+static void unlink_temp_files(const char *first_path, const char *second_path) {
+    if (first_path != NULL && first_path[0] != '\0') {
+        unlink(first_path);
     }
-    if (out_path != NULL && out_path[0] != '\0') {
-        unlink(out_path);
+    if (second_path != NULL && second_path[0] != '\0') {
+        unlink(second_path);
     }
 }
 
@@ -1080,9 +1085,25 @@ static char *post_fail(const char **reason_out, const char *reason) {
     return NULL;
 }
 
-static bool run_llama_child(const char *bin, const char *const argv[],
-                            const char *stdout_path, int timeout_seconds,
-                            int *out_status, const char **reason_out) {
+static long long post_child_budget_ms(int timeout_seconds) {
+    /* The helper's own child budget is 75% of the daemon's outer
+       post_timeout so the helper can kill the child, write the rules fallback
+       and metadata sidecar, and exit 0 before the daemon's timer kills it.
+       This matters for post_timeout=1 (750 ms vs the daemon's 1 s). */
+    long long budget_ms = (long long)timeout_seconds * 750LL;
+    if (budget_ms < 200) {
+        budget_ms = 200;
+    }
+    return budget_ms;
+}
+
+static bool run_helper_child(const char *bin, const char *const argv[],
+                             const char *stdout_path, int timeout_seconds,
+                             const char *timeout_reason, int *out_status,
+                             const char **reason_out, bool *killed_out) {
+    if (killed_out != NULL) {
+        *killed_out = false;
+    }
     posix_spawn_file_actions_t actions;
     int rc = posix_spawn_file_actions_init(&actions);
     if (rc != 0) {
@@ -1111,14 +1132,7 @@ static bool run_llama_child(const char *bin, const char *const argv[],
         return false;
     }
 
-    /* The helper's own llama.cpp budget is 75% of the daemon's outer
-       post_timeout so the helper can kill the child, write the rules fallback
-       and metadata sidecar, and exit 0 before the daemon's timer kills it.
-       This matters for post_timeout=1 (750 ms vs the daemon's 1 s). */
-    long long budget_ms = (long long)timeout_seconds * 750LL;
-    if (budget_ms < 200) {
-        budget_ms = 200;
-    }
+    long long budget_ms = post_child_budget_ms(timeout_seconds);
 
     struct timespec start;
     bool clock_ok = clock_gettime(CLOCK_MONOTONIC, &start) == 0;
@@ -1187,8 +1201,11 @@ static bool run_llama_child(const char *bin, const char *const argv[],
             }
             break;
         }
+        if (killed_out != NULL) {
+            *killed_out = true;
+        }
         *out_status = -1;
-        post_fail(reason_out, "timeout");
+        post_fail(reason_out, timeout_reason);
         return false;
     }
 
@@ -1306,7 +1323,8 @@ static char *validate_llama_output_file(const char *path, size_t input_len,
 
 static char *run_llama_provider(const char *input, const char *model, const char *lang,
                                 int timeout_seconds, const char *output_path,
-                                const char **reason_out) {
+                                const char *ollama_model, const char **reason_out) {
+    (void)ollama_model;
     if (input == NULL || output_path == NULL || output_path[0] == '\0') {
         return post_fail(reason_out, "invalid_input");
     }
@@ -1340,14 +1358,14 @@ static char *run_llama_provider(const char *input, const char *model, const char
     if (prompt == NULL) {
         return post_fail(reason_out, "out_of_memory");
     }
-    bool prompt_ok = write_llama_private_file(prompt_path, prompt, strlen(prompt));
+    bool prompt_ok = write_private_temp_file(prompt_path, prompt, strlen(prompt));
     free(prompt);
     if (!prompt_ok) {
-        unlink_llama_temp(prompt_path, out_path);
+        unlink_temp_files(prompt_path, out_path);
         return post_fail(reason_out, "prompt_write_failed");
     }
-    if (!create_llama_private_file(out_path)) {
-        unlink_llama_temp(prompt_path, out_path);
+    if (!create_private_temp_file(out_path)) {
+        unlink_temp_files(prompt_path, out_path);
         return post_fail(reason_out, "output_create_failed");
     }
 
@@ -1393,7 +1411,8 @@ static char *run_llama_provider(const char *input, const char *model, const char
 
     const char *run_reason = NULL;
     int status = 0;
-    bool ran = run_llama_child(bin, argv, out_path, timeout_seconds, &status, &run_reason);
+    bool ran = run_helper_child(bin, argv, out_path, timeout_seconds, "timeout", &status,
+                                &run_reason, NULL);
     char *result = NULL;
     const char *fail_reason = run_reason;
     if (ran) {
@@ -1409,10 +1428,855 @@ static char *run_llama_provider(const char *input, const char *model, const char
     } else if (fail_reason == NULL) {
         fail_reason = "spawn_failed";
     }
-    unlink_llama_temp(prompt_path, out_path);
+    unlink_temp_files(prompt_path, out_path);
     if (result == NULL) {
         return post_fail(reason_out, fail_reason != NULL ? fail_reason : "invalid_output");
     }
+    return result;
+}
+
+/* ------------------------------------------------------------------------- */
+/* Ollama provider (loopback HTTP via /usr/bin/curl)                         */
+/* ------------------------------------------------------------------------- */
+#define OLLAMA_DEFAULT_BASE_URL "http://127.0.0.1:11434"
+#define OLLAMA_MODEL_MAX_BYTES 128u
+#define OLLAMA_MAX_RESPONSE_BYTES (2u * 1024u * 1024u)
+#define OLLAMA_JSON_MAX_DEPTH 32
+
+static bool ascii_eq_ci_span(const char *s, size_t len, const char *lit) {
+    size_t n = strlen(lit);
+    if (len != n) {
+        return false;
+    }
+    for (size_t i = 0; i < len; i++) {
+        unsigned char a = (unsigned char)s[i];
+        unsigned char b = (unsigned char)lit[i];
+        if (a >= 'A' && a <= 'Z') {
+            a = (unsigned char)(a + 32);
+        }
+        if (b >= 'A' && b <= 'Z') {
+            b = (unsigned char)(b + 32);
+        }
+        if (a != b) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool parse_port_span(const char *s, size_t len) {
+    if (len == 0 || len > 5) {
+        return false;
+    }
+    unsigned long value = 0;
+    for (size_t i = 0; i < len; i++) {
+        if (s[i] < '0' || s[i] > '9') {
+            return false;
+        }
+        value = value * 10 + (unsigned long)(s[i] - '0');
+    }
+    return value >= 1 && value <= 65535;
+}
+
+/* Strict loopback-only http URL check: scheme `http://`, optional port, no
+   path/query/fragment/userinfo and no surrounding whitespace/control bytes. */
+static bool ollama_base_url_valid(const char *url) {
+    if (url == NULL) {
+        return false;
+    }
+    static const char prefix[] = "http://";
+    const size_t plen = sizeof(prefix) - 1;
+    size_t len = strlen(url);
+    if (len <= plen || len > 512 || strncmp(url, prefix, plen) != 0) {
+        return false;
+    }
+    const char *auth = url + plen;
+    size_t alen = len - plen;
+    for (size_t i = 0; i < alen; i++) {
+        unsigned char c = (unsigned char)auth[i];
+        if (c <= 0x20 || c == 0x7F || c == '/' || c == '?' || c == '#' || c == '@' ||
+            c == '\\') {
+            return false;
+        }
+    }
+    if (auth[0] == '[') {
+        const char *close = memchr(auth, ']', alen);
+        if (close == NULL) {
+            return false;
+        }
+        size_t host_len = (size_t)(close - auth - 1);
+        if (host_len != 3 || memcmp(auth + 1, "::1", 3) != 0) {
+            return false;
+        }
+        size_t rest = alen - (size_t)(close - auth) - 1;
+        if (rest == 0) {
+            return true;
+        }
+        if (rest < 2 || close[1] != ':') {
+            return false;
+        }
+        return parse_port_span(close + 2, rest - 1);
+    }
+    /* Bare/unbracketed IPv6 (including `::1`) is rejected; the only accepted
+       IPv6 loopback form is `[::1]` above. */
+    const char *colon = NULL;
+    for (size_t i = 0; i < alen; i++) {
+        if (auth[i] == ':') {
+            if (colon != NULL) {
+                return false;
+            }
+            colon = auth + i;
+        }
+    }
+    size_t host_len = (colon != NULL) ? (size_t)(colon - auth) : alen;
+    bool host_ok = ascii_eq_ci_span(auth, host_len, "localhost") ||
+                   (host_len == 9 && memcmp(auth, "127.0.0.1", 9) == 0);
+    if (!host_ok) {
+        return false;
+    }
+    if (colon == NULL) {
+        return true;
+    }
+    return parse_port_span(colon + 1, alen - host_len - 1);
+}
+
+static bool resolve_curl_bin(char *dst, size_t cap) {
+    const char *env = getenv("SMERSH_CURL_BIN");
+    const char *path = (env != NULL && env[0] != '\0') ? env : "/usr/bin/curl";
+    struct stat st;
+    if (stat(path, &st) != 0 || !S_ISREG(st.st_mode) || access(path, X_OK) != 0) {
+        return false;
+    }
+    int n = snprintf(dst, cap, "%s", path);
+    return n >= 0 && (size_t)n < cap;
+}
+
+static bool validate_ollama_model(const char *raw, char *dst, size_t cap,
+                                  const char **reason_out) {
+    if (raw == NULL) {
+        post_fail(reason_out, "ollama_model_missing");
+        return false;
+    }
+    size_t len = strlen(raw);
+    size_t start = 0;
+    while (start < len && is_ascii_space((unsigned char)raw[start])) {
+        start++;
+    }
+    size_t end = len;
+    while (end > start && is_ascii_space((unsigned char)raw[end - 1])) {
+        end--;
+    }
+    size_t tlen = end - start;
+    if (tlen == 0) {
+        post_fail(reason_out, "ollama_model_missing");
+        return false;
+    }
+    if (tlen > OLLAMA_MODEL_MAX_BYTES || cap < tlen + 1) {
+        post_fail(reason_out, "ollama_model_invalid");
+        return false;
+    }
+    for (size_t i = start; i < end; i++) {
+        unsigned char c = (unsigned char)raw[i];
+        if (c < 0x20 || c == 0x7F) {
+            post_fail(reason_out, "ollama_model_invalid");
+            return false;
+        }
+    }
+    if (!utf8_valid(raw + start, tlen)) {
+        post_fail(reason_out, "ollama_model_invalid");
+        return false;
+    }
+    memcpy(dst, raw + start, tlen);
+    dst[tlen] = '\0';
+    return true;
+}
+
+static size_t json_escaped_len(const char *s, size_t len) {
+    size_t out = 0;
+    for (size_t i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (c == '"' || c == '\\' || c == '\b' || c == '\f' || c == '\n' || c == '\r' ||
+            c == '\t') {
+            out += 2;
+        } else if (c < 0x20) {
+            out += 6;
+        } else {
+            out += 1;
+        }
+    }
+    return out;
+}
+
+static char *json_escape_into(char *dst, const char *s, size_t len) {
+    static const char hex[] = "0123456789abcdef";
+    for (size_t i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)s[i];
+        switch (c) {
+        case '"':
+            *dst++ = '\\';
+            *dst++ = '"';
+            break;
+        case '\\':
+            *dst++ = '\\';
+            *dst++ = '\\';
+            break;
+        case '\b':
+            *dst++ = '\\';
+            *dst++ = 'b';
+            break;
+        case '\f':
+            *dst++ = '\\';
+            *dst++ = 'f';
+            break;
+        case '\n':
+            *dst++ = '\\';
+            *dst++ = 'n';
+            break;
+        case '\r':
+            *dst++ = '\\';
+            *dst++ = 'r';
+            break;
+        case '\t':
+            *dst++ = '\\';
+            *dst++ = 't';
+            break;
+        default:
+            if (c < 0x20) {
+                *dst++ = '\\';
+                *dst++ = 'u';
+                *dst++ = '0';
+                *dst++ = '0';
+                *dst++ = hex[(c >> 4) & 0x0F];
+                *dst++ = hex[c & 0x0F];
+            } else {
+                *dst++ = (char)c;
+            }
+            break;
+        }
+    }
+    return dst;
+}
+
+static size_t ollama_n_predict_for_input(size_t input_len) {
+    size_t n_predict = input_len;
+    if (n_predict < LLAMA_N_PREDICT_MIN) {
+        n_predict = LLAMA_N_PREDICT_MIN;
+    }
+    if (n_predict > LLAMA_N_PREDICT_MAX) {
+        n_predict = LLAMA_N_PREDICT_MAX;
+    }
+    return n_predict;
+}
+
+static char *build_ollama_request_json(const char *model, const char *sys,
+                                       const char *input, size_t input_len,
+                                       size_t n_predict, size_t *out_len) {
+    size_t model_len = strlen(model);
+    size_t sys_len = strlen(sys);
+    size_t em = json_escaped_len(model, model_len);
+    size_t es = json_escaped_len(sys, sys_len);
+    size_t ei = json_escaped_len(input, input_len);
+    char n_predict_buf[16];
+    int nn = snprintf(n_predict_buf, sizeof(n_predict_buf), "%zu", n_predict);
+    if (nn <= 0 || (size_t)nn >= sizeof(n_predict_buf)) {
+        return NULL;
+    }
+    static const char p0[] = "{\"model\":\"";
+    static const char p1[] = "\",\"messages\":[{\"role\":\"system\",\"content\":\"";
+    static const char p2[] = "\"},{\"role\":\"user\",\"content\":\"";
+    static const char p3[] =
+        "\"}],\"stream\":false,\"think\":false,\"options\":{\"temperature\":0,\"num_predict\":";
+    static const char p4[] = "}}";
+    size_t total = (sizeof(p0) - 1) + em + (sizeof(p1) - 1) + es + (sizeof(p2) - 1) +
+                   ei + (sizeof(p3) - 1) + (size_t)nn + (sizeof(p4) - 1) + 1;
+    char *buf = malloc(total);
+    if (buf == NULL) {
+        return NULL;
+    }
+    char *o = buf;
+    size_t n;
+    n = sizeof(p0) - 1;
+    memcpy(o, p0, n);
+    o += n;
+    o = json_escape_into(o, model, model_len);
+    n = sizeof(p1) - 1;
+    memcpy(o, p1, n);
+    o += n;
+    o = json_escape_into(o, sys, sys_len);
+    n = sizeof(p2) - 1;
+    memcpy(o, p2, n);
+    o += n;
+    o = json_escape_into(o, input, input_len);
+    n = sizeof(p3) - 1;
+    memcpy(o, p3, n);
+    o += n;
+    memcpy(o, n_predict_buf, (size_t)nn);
+    o += nn;
+    n = sizeof(p4) - 1;
+    memcpy(o, p4, n);
+    o += n;
+    *o = '\0';
+    if (out_len != NULL) {
+        *out_len = (size_t)(o - buf);
+    }
+    return buf;
+}
+
+static char *read_ollama_response_file(const char *path, size_t *out_len,
+                                       const char **reason_out) {
+    int fd = open(path, O_RDONLY | O_NOFOLLOW);
+    if (fd < 0) {
+        return post_fail(reason_out, "ollama_response_invalid");
+    }
+    struct stat st;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+        close(fd);
+        return post_fail(reason_out, "ollama_response_invalid");
+    }
+    if (st.st_size <= 0) {
+        close(fd);
+        return post_fail(reason_out, "ollama_response_invalid");
+    }
+    if ((unsigned long long)st.st_size > OLLAMA_MAX_RESPONSE_BYTES) {
+        close(fd);
+        return post_fail(reason_out, "ollama_response_too_large");
+    }
+    size_t size = (size_t)st.st_size;
+    char *raw = malloc(size + 1);
+    if (raw == NULL) {
+        close(fd);
+        return post_fail(reason_out, "ollama_out_of_memory");
+    }
+    size_t off = 0;
+    while (off < size) {
+        ssize_t r = read(fd, raw + off, size - off);
+        if (r < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            free(raw);
+            close(fd);
+            return post_fail(reason_out, "ollama_response_invalid");
+        }
+        if (r == 0) {
+            break;
+        }
+        off += (size_t)r;
+    }
+    close(fd);
+    if (off != size) {
+        free(raw);
+        return post_fail(reason_out, "ollama_response_invalid");
+    }
+    raw[size] = '\0';
+    if (memchr(raw, '\0', size) != NULL || !utf8_valid(raw, size)) {
+        free(raw);
+        return post_fail(reason_out, "ollama_response_invalid");
+    }
+    *out_len = size;
+    return raw;
+}
+
+typedef struct {
+    const char *s;
+    size_t len;
+    size_t pos;
+    int depth;
+    char *content;
+    bool have_content;
+    bool have_error;
+    bool oom;
+} OllamaJsonParser;
+
+static void ollama_json_skip_ws(OllamaJsonParser *p) {
+    while (p->pos < p->len) {
+        char c = p->s[p->pos];
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+            p->pos++;
+        } else {
+            break;
+        }
+    }
+}
+
+static int json_hex_val(char c) {
+    if (c >= '0' && c <= '9') {
+        return c - '0';
+    }
+    if (c >= 'a' && c <= 'f') {
+        return c - 'a' + 10;
+    }
+    if (c >= 'A' && c <= 'F') {
+        return c - 'A' + 10;
+    }
+    return -1;
+}
+
+/* Decodes a JSON string, unescaping `\" \\ \/ \b \f \n \r \t \uXXXX`
+   (including surrogate pairs). Raw UTF-8 is validated and copied unchanged. */
+static char *ollama_json_parse_string(OllamaJsonParser *p) {
+    if (p->pos >= p->len || p->s[p->pos] != '"') {
+        return NULL;
+    }
+    p->pos++;
+    size_t remaining = p->len - p->pos;
+    char *buf = malloc(remaining + 1);
+    if (buf == NULL) {
+        p->oom = true;
+        return NULL;
+    }
+    size_t o = 0;
+    while (p->pos < p->len) {
+        unsigned char c = (unsigned char)p->s[p->pos++];
+        if (c == '"') {
+            buf[o] = '\0';
+            return buf;
+        }
+        if (c < 0x20) {
+            free(buf);
+            return NULL;
+        }
+        if (c == '\\') {
+            if (p->pos >= p->len) {
+                free(buf);
+                return NULL;
+            }
+            char esc = p->s[p->pos++];
+            switch (esc) {
+            case '"':
+                buf[o++] = '"';
+                break;
+            case '\\':
+                buf[o++] = '\\';
+                break;
+            case '/':
+                buf[o++] = '/';
+                break;
+            case 'b':
+                buf[o++] = '\b';
+                break;
+            case 'f':
+                buf[o++] = '\f';
+                break;
+            case 'n':
+                buf[o++] = '\n';
+                break;
+            case 'r':
+                buf[o++] = '\r';
+                break;
+            case 't':
+                buf[o++] = '\t';
+                break;
+            case 'u': {
+                if (p->pos + 4 > p->len) {
+                    free(buf);
+                    return NULL;
+                }
+                uint32_t u1 = 0;
+                for (int i = 0; i < 4; i++) {
+                    int hv = json_hex_val(p->s[p->pos + (size_t)i]);
+                    if (hv < 0) {
+                        free(buf);
+                        return NULL;
+                    }
+                    u1 = (u1 << 4) | (uint32_t)hv;
+                }
+                p->pos += 4;
+                uint32_t cp = u1;
+                if (u1 >= 0xD800 && u1 <= 0xDBFF) {
+                    if (p->pos + 6 > p->len || p->s[p->pos] != '\\' ||
+                        p->s[p->pos + 1] != 'u') {
+                        free(buf);
+                        return NULL;
+                    }
+                    uint32_t u2 = 0;
+                    for (int i = 0; i < 4; i++) {
+                        int hv = json_hex_val(p->s[p->pos + 2 + (size_t)i]);
+                        if (hv < 0) {
+                            free(buf);
+                            return NULL;
+                        }
+                        u2 = (u2 << 4) | (uint32_t)hv;
+                    }
+                    if (u2 < 0xDC00 || u2 > 0xDFFF) {
+                        free(buf);
+                        return NULL;
+                    }
+                    p->pos += 6;
+                    cp = 0x10000u + ((u1 - 0xD800u) << 10) + (u2 - 0xDC00u);
+                } else if (u1 >= 0xDC00 && u1 <= 0xDFFF) {
+                    free(buf);
+                    return NULL;
+                }
+                if (cp == 0 || cp > 0x10FFFFu) {
+                    free(buf);
+                    return NULL;
+                }
+                if (cp < 0x80) {
+                    buf[o++] = (char)cp;
+                } else if (cp < 0x800) {
+                    buf[o++] = (char)(0xC0 | (cp >> 6));
+                    buf[o++] = (char)(0x80 | (cp & 0x3F));
+                } else if (cp < 0x10000) {
+                    buf[o++] = (char)(0xE0 | (cp >> 12));
+                    buf[o++] = (char)(0x80 | ((cp >> 6) & 0x3F));
+                    buf[o++] = (char)(0x80 | (cp & 0x3F));
+                } else {
+                    buf[o++] = (char)(0xF0 | (cp >> 18));
+                    buf[o++] = (char)(0x80 | ((cp >> 12) & 0x3F));
+                    buf[o++] = (char)(0x80 | ((cp >> 6) & 0x3F));
+                    buf[o++] = (char)(0x80 | (cp & 0x3F));
+                }
+                break;
+            }
+            default:
+                free(buf);
+                return NULL;
+            }
+        } else if (c < 0x80) {
+            buf[o++] = (char)c;
+        } else {
+            uint32_t cp = 0;
+            size_t n = utf8_decode((const unsigned char *)p->s + p->pos - 1,
+                                   p->len - (p->pos - 1), &cp);
+            if (n == 0) {
+                free(buf);
+                return NULL;
+            }
+            buf[o++] = (char)c;
+            for (size_t k = 1; k < n; k++) {
+                buf[o++] = p->s[p->pos + k - 1];
+            }
+            p->pos += n - 1;
+        }
+    }
+    free(buf);
+    return NULL;
+}
+
+static bool ollama_json_parse_literal(OllamaJsonParser *p, const char *lit) {
+    size_t n = strlen(lit);
+    if (p->pos + n > p->len || memcmp(p->s + p->pos, lit, n) != 0) {
+        return false;
+    }
+    p->pos += n;
+    return true;
+}
+
+static bool ollama_json_parse_number(OllamaJsonParser *p) {
+    size_t i = p->pos;
+    if (i < p->len && p->s[i] == '-') {
+        i++;
+    }
+    if (i >= p->len) {
+        return false;
+    }
+    if (p->s[i] == '0') {
+        i++;
+    } else if (p->s[i] >= '1' && p->s[i] <= '9') {
+        i++;
+        while (i < p->len && isdigit((unsigned char)p->s[i])) {
+            i++;
+        }
+    } else {
+        return false;
+    }
+    if (i < p->len && p->s[i] == '.') {
+        i++;
+        if (i >= p->len || !isdigit((unsigned char)p->s[i])) {
+            return false;
+        }
+        while (i < p->len && isdigit((unsigned char)p->s[i])) {
+            i++;
+        }
+    }
+    if (i < p->len && (p->s[i] == 'e' || p->s[i] == 'E')) {
+        i++;
+        if (i < p->len && (p->s[i] == '+' || p->s[i] == '-')) {
+            i++;
+        }
+        if (i >= p->len || !isdigit((unsigned char)p->s[i])) {
+            return false;
+        }
+        while (i < p->len && isdigit((unsigned char)p->s[i])) {
+            i++;
+        }
+    }
+    p->pos = i;
+    return true;
+}
+
+static bool ollama_json_parse_value(OllamaJsonParser *p, int sink, bool *is_string,
+                                    char **string_out);
+
+static bool ollama_json_parse_array(OllamaJsonParser *p) {
+    if (p->pos >= p->len || p->s[p->pos] != '[') {
+        return false;
+    }
+    if (++p->depth > OLLAMA_JSON_MAX_DEPTH) {
+        return false;
+    }
+    p->pos++;
+    ollama_json_skip_ws(p);
+    if (p->pos < p->len && p->s[p->pos] == ']') {
+        p->pos++;
+        p->depth--;
+        return true;
+    }
+    for (;;) {
+        bool is_str = false;
+        char *str = NULL;
+        if (!ollama_json_parse_value(p, 0, &is_str, &str)) {
+            free(str);
+            return false;
+        }
+        free(str);
+        ollama_json_skip_ws(p);
+        if (p->pos >= p->len) {
+            return false;
+        }
+        char c = p->s[p->pos];
+        if (c == ',') {
+            p->pos++;
+            continue;
+        }
+        if (c == ']') {
+            p->pos++;
+            p->depth--;
+            return true;
+        }
+        return false;
+    }
+}
+
+/* sink: 0 = other, 1 = top-level response object, 2 = `message` object. */
+static bool ollama_json_parse_object(OllamaJsonParser *p, int sink) {
+    if (p->pos >= p->len || p->s[p->pos] != '{') {
+        return false;
+    }
+    if (++p->depth > OLLAMA_JSON_MAX_DEPTH) {
+        return false;
+    }
+    p->pos++;
+    ollama_json_skip_ws(p);
+    if (p->pos < p->len && p->s[p->pos] == '}') {
+        p->pos++;
+        p->depth--;
+        return true;
+    }
+    for (;;) {
+        ollama_json_skip_ws(p);
+        char *key = ollama_json_parse_string(p);
+        if (key == NULL) {
+            return false;
+        }
+        ollama_json_skip_ws(p);
+        if (p->pos >= p->len || p->s[p->pos] != ':') {
+            free(key);
+            return false;
+        }
+        p->pos++;
+        ollama_json_skip_ws(p);
+        int child_sink = 0;
+        bool capture_content = false;
+        bool error_key = false;
+        if (sink == 1) {
+            if (strcmp(key, "message") == 0) {
+                child_sink = 2;
+            } else if (strcmp(key, "error") == 0) {
+                error_key = true;
+            }
+        } else if (sink == 2) {
+            if (strcmp(key, "content") == 0) {
+                capture_content = true;
+            }
+        }
+        free(key);
+        bool is_str = false;
+        char *str = NULL;
+        if (!ollama_json_parse_value(p, child_sink, &is_str, &str)) {
+            free(str);
+            return false;
+        }
+        if (error_key) {
+            p->have_error = true;
+        }
+        if (capture_content && is_str) {
+            free(p->content);
+            p->content = str;
+            p->have_content = true;
+            str = NULL;
+        }
+        free(str);
+        ollama_json_skip_ws(p);
+        if (p->pos >= p->len) {
+            return false;
+        }
+        char c = p->s[p->pos];
+        if (c == ',') {
+            p->pos++;
+            continue;
+        }
+        if (c == '}') {
+            p->pos++;
+            p->depth--;
+            return true;
+        }
+        return false;
+    }
+}
+
+static bool ollama_json_parse_value(OllamaJsonParser *p, int sink, bool *is_string,
+                                    char **string_out) {
+    if (is_string != NULL) {
+        *is_string = false;
+    }
+    if (string_out != NULL) {
+        *string_out = NULL;
+    }
+    ollama_json_skip_ws(p);
+    if (p->pos >= p->len) {
+        return false;
+    }
+    char c = p->s[p->pos];
+    if (c == '{') {
+        return ollama_json_parse_object(p, sink);
+    }
+    if (c == '[') {
+        return ollama_json_parse_array(p);
+    }
+    if (c == '"') {
+        char *s = ollama_json_parse_string(p);
+        if (s == NULL) {
+            return false;
+        }
+        if (is_string != NULL) {
+            *is_string = true;
+        }
+        if (string_out != NULL) {
+            *string_out = s;
+        } else {
+            free(s);
+        }
+        return true;
+    }
+    if (c == 't') {
+        return ollama_json_parse_literal(p, "true");
+    }
+    if (c == 'f') {
+        return ollama_json_parse_literal(p, "false");
+    }
+    if (c == 'n') {
+        return ollama_json_parse_literal(p, "null");
+    }
+    if (c == '-' || (c >= '0' && c <= '9')) {
+        return ollama_json_parse_number(p);
+    }
+    return false;
+}
+
+static char *validate_ollama_content(const char *content, size_t input_len,
+                                     const char **reason_out) {
+    if (content == NULL) {
+        return post_fail(reason_out, "ollama_response_invalid");
+    }
+    size_t raw_len = strlen(content);
+    if (raw_len == 0) {
+        return post_fail(reason_out, "ollama_empty_output");
+    }
+    if (raw_len > input_len * 2 + 128) {
+        return post_fail(reason_out, "ollama_too_long");
+    }
+    if (memchr(content, '\0', raw_len) != NULL || !utf8_valid(content, raw_len)) {
+        return post_fail(reason_out, "ollama_invalid_output");
+    }
+    size_t start = 0;
+    size_t end = raw_len;
+    while (start < end && is_ascii_space((unsigned char)content[start])) {
+        start++;
+    }
+    while (end > start && is_ascii_space((unsigned char)content[end - 1])) {
+        end--;
+    }
+    size_t tlen = end - start;
+    if (tlen == 0) {
+        return post_fail(reason_out, "ollama_empty_output");
+    }
+    if (!has_word_char(content + start, tlen)) {
+        return post_fail(reason_out, "ollama_invalid_output");
+    }
+    if (contains_llama_artifact(content + start, tlen)) {
+        return post_fail(reason_out, "ollama_artifact");
+    }
+    if (input_len >= LLAMA_MIN_GUARD_INPUT_BYTES && tlen < input_len / 4) {
+        return post_fail(reason_out, "ollama_too_short");
+    }
+    char *result = malloc(tlen + 1);
+    if (result == NULL) {
+        return post_fail(reason_out, "ollama_out_of_memory");
+    }
+    memcpy(result, content + start, tlen);
+    result[tlen] = '\0';
+    return result;
+}
+
+static char *parse_ollama_response_content(const char *raw, size_t raw_len,
+                                           size_t input_len, const char **reason_out) {
+    size_t probe = 0;
+    while (probe < raw_len &&
+           (raw[probe] == ' ' || raw[probe] == '\t' || raw[probe] == '\r' ||
+            raw[probe] == '\n')) {
+        probe++;
+    }
+    if (probe >= raw_len || raw[probe] != '{') {
+        return post_fail(reason_out, "ollama_response_invalid");
+    }
+    OllamaJsonParser p = {
+        .s = raw,
+        .len = raw_len,
+        .pos = 0,
+        .depth = 0,
+        .content = NULL,
+        .have_content = false,
+        .have_error = false,
+        .oom = false,
+    };
+    bool ok = ollama_json_parse_value(&p, 1, NULL, NULL);
+    if (ok) {
+        ollama_json_skip_ws(&p);
+        if (p.pos != p.len) {
+            ok = false;
+        }
+    }
+    if (!ok) {
+        free(p.content);
+        if (p.oom) {
+            return post_fail(reason_out, "ollama_out_of_memory");
+        }
+        return post_fail(reason_out, "ollama_response_invalid");
+    }
+    if (p.have_error) {
+        free(p.content);
+        return post_fail(reason_out, "ollama_response_error");
+    }
+    if (!p.have_content || p.content == NULL) {
+        free(p.content);
+        return post_fail(reason_out, "ollama_response_invalid");
+    }
+    char *result = validate_ollama_content(p.content, input_len, reason_out);
+    free(p.content);
+    return result;
+}
+
+static char *parse_ollama_response_file(const char *path, size_t input_len,
+                                        const char **reason_out) {
+    size_t raw_len = 0;
+    char *raw = read_ollama_response_file(path, &raw_len, reason_out);
+    if (raw == NULL) {
+        return NULL;
+    }
+    char *result = parse_ollama_response_content(raw, raw_len, input_len, reason_out);
+    free(raw);
     return result;
 }
 
@@ -1422,15 +2286,16 @@ static char *run_llama_provider(const char *input, const char *model, const char
 
 typedef char *(*PostRunFn)(const char *input, const char *model, const char *lang,
                            int timeout_seconds, const char *output_path,
-                           const char **reason_out);
+                           const char *ollama_model, const char **reason_out);
 
 static char *run_rules_provider(const char *input, const char *model, const char *lang,
                                 int timeout_seconds, const char *output_path,
-                                const char **reason_out) {
+                                const char *ollama_model, const char **reason_out) {
     (void)model;
     (void)lang;
     (void)timeout_seconds;
     (void)output_path;
+    (void)ollama_model;
     char *result = postprocess_rules_clean(input);
     if (result == NULL) {
         post_fail(reason_out, "out_of_memory");
@@ -1438,17 +2303,141 @@ static char *run_rules_provider(const char *input, const char *model, const char
     return result;
 }
 
-/* Returning NULL means "provider unavailable or invalid output"; postprocess_run
-   then falls back to the rule-based cleaner and records the fixed reason. */
 static char *run_ollama_provider(const char *input, const char *model, const char *lang,
                                  int timeout_seconds, const char *output_path,
-                                 const char **reason_out) {
-    (void)input;
+                                 const char *ollama_model, const char **reason_out) {
     (void)model;
-    (void)lang;
-    (void)timeout_seconds;
-    (void)output_path;
-    return post_fail(reason_out, "provider_unavailable");
+    if (input == NULL || output_path == NULL || output_path[0] == '\0') {
+        return post_fail(reason_out, "ollama_invalid_input");
+    }
+    size_t input_len = strlen(input);
+    if (input_len == 0) {
+        return post_fail(reason_out, "ollama_invalid_input");
+    }
+    if (input_len > LLAMA_MAX_INPUT_BYTES) {
+        return post_fail(reason_out, "ollama_input_too_long");
+    }
+    if (is_all_ascii_space(input, input_len) || !utf8_valid(input, input_len)) {
+        return post_fail(reason_out, "ollama_invalid_input");
+    }
+
+    char model_name[OLLAMA_MODEL_MAX_BYTES + 1];
+    if (!validate_ollama_model(ollama_model, model_name, sizeof(model_name), reason_out)) {
+        return NULL;
+    }
+
+    const char *env_url = getenv("SMERSH_OLLAMA_URL");
+    const char *base_url =
+        (env_url != NULL && env_url[0] != '\0') ? env_url : OLLAMA_DEFAULT_BASE_URL;
+    if (!ollama_base_url_valid(base_url)) {
+        return post_fail(reason_out, "ollama_url_rejected");
+    }
+
+    char curl_bin[POST_PATH_MAX];
+    if (!resolve_curl_bin(curl_bin, sizeof(curl_bin))) {
+        return post_fail(reason_out, "ollama_curl_missing");
+    }
+
+    char req_path[POST_PATH_MAX];
+    char resp_path[POST_PATH_MAX];
+    if (!append_suffix(output_path, ".ollama-req", req_path, sizeof(req_path)) ||
+        !append_suffix(output_path, ".ollama-resp", resp_path, sizeof(resp_path))) {
+        return post_fail(reason_out, "ollama_path_too_long");
+    }
+
+    size_t n_predict = ollama_n_predict_for_input(input_len);
+    const char *sys = select_system_prompt(input, input_len, lang);
+    size_t request_len = 0;
+    char *request = build_ollama_request_json(model_name, sys, input, input_len, n_predict,
+                                              &request_len);
+    if (request == NULL) {
+        return post_fail(reason_out, "ollama_out_of_memory");
+    }
+    if (!write_private_temp_file(req_path, request, request_len)) {
+        free(request);
+        unlink_temp_files(req_path, resp_path);
+        return post_fail(reason_out, "ollama_request_write_failed");
+    }
+    free(request);
+    if (!create_private_temp_file(resp_path)) {
+        unlink_temp_files(req_path, resp_path);
+        return post_fail(reason_out, "ollama_response_create_failed");
+    }
+
+    char chat_url[POST_PATH_MAX];
+    int cun = snprintf(chat_url, sizeof(chat_url), "%s/api/chat", base_url);
+    char data_arg[POST_PATH_MAX];
+    int dan = snprintf(data_arg, sizeof(data_arg), "@%s", req_path);
+    long long budget_ms = post_child_budget_ms(timeout_seconds);
+    char max_time[32];
+    int mtn = snprintf(max_time, sizeof(max_time), "%lld.%03lld", budget_ms / 1000LL,
+                       budget_ms % 1000LL);
+    if (cun < 0 || (size_t)cun >= sizeof(chat_url) || dan < 0 ||
+        (size_t)dan >= sizeof(data_arg) || mtn <= 0 || (size_t)mtn >= sizeof(max_time)) {
+        unlink_temp_files(req_path, resp_path);
+        return post_fail(reason_out, "ollama_path_too_long");
+    }
+
+    const char *argv[32];
+    int n = 0;
+    argv[n++] = curl_bin;
+    /* -q must be argv[1]: curl reads ~/.curlrc before other options and a
+       config file could add URLs/options and leak the transcript. */
+    argv[n++] = "-q";
+    argv[n++] = "--silent";
+    argv[n++] = "--show-error";
+    argv[n++] = "--fail";
+    argv[n++] = "--max-redirs";
+    argv[n++] = "0";
+    argv[n++] = "--noproxy";
+    argv[n++] = "*";
+    argv[n++] = "--proto";
+    argv[n++] = "=http";
+    argv[n++] = "--connect-timeout";
+    argv[n++] = "3";
+    argv[n++] = "--max-time";
+    argv[n++] = max_time;
+    argv[n++] = "-H";
+    argv[n++] = "Content-Type: application/json";
+    argv[n++] = "--data-binary";
+    argv[n++] = data_arg;
+    argv[n++] = chat_url;
+    argv[n] = NULL;
+
+    const char *run_reason = NULL;
+    int status = 0;
+    bool killed_by_helper = false;
+    bool ran = run_helper_child(curl_bin, argv, resp_path, timeout_seconds, "ollama_timeout",
+                                &status, &run_reason, &killed_by_helper);
+    char *result = NULL;
+    const char *fail_reason = run_reason;
+    if (ran) {
+        if (WIFEXITED(status) && WEXITSTATUS(status) == 0) {
+            const char *val_reason = NULL;
+            result = parse_ollama_response_file(resp_path, input_len, &val_reason);
+            if (result == NULL) {
+                fail_reason = val_reason;
+            }
+        } else if (WIFEXITED(status) && WEXITSTATUS(status) == 28) {
+            fail_reason = "ollama_timeout";
+        } else {
+            fail_reason = "ollama_curl_failed";
+        }
+    } else if (killed_by_helper) {
+        fail_reason = "ollama_timeout";
+    } else if (run_reason == NULL) {
+        fail_reason = "ollama_spawn_failed";
+    } else if (strcmp(run_reason, "spawn_failed") == 0) {
+        fail_reason = "ollama_spawn_failed";
+    } else if (strcmp(run_reason, "waitpid_failed") == 0) {
+        fail_reason = "ollama_waitpid_failed";
+    }
+    unlink_temp_files(req_path, resp_path);
+    if (result == NULL) {
+        return post_fail(reason_out,
+                         fail_reason != NULL ? fail_reason : "ollama_response_invalid");
+    }
+    return result;
 }
 
 typedef struct {
@@ -1475,7 +2464,7 @@ static const PostProviderEntry *find_provider(PostProvider provider) {
 
 bool postprocess_run(PostProvider provider, PostModel model, const char *lang,
                      const char *input, int timeout_seconds, const char *output_path,
-                     PostRunInfo *info, char **out) {
+                     const char *ollama_model, PostRunInfo *info, char **out) {
     if (info != NULL) {
         info->provider = POST_PROVIDER_RULES;
         info->fallback_reason = NULL;
@@ -1492,7 +2481,7 @@ bool postprocess_run(PostProvider provider, PostModel model, const char *lang,
     if (entry != NULL && entry->run != NULL) {
         const char *run_reason = NULL;
         char *result = entry->run(input, model_name, language, timeout_seconds, output_path,
-                                  &run_reason);
+                                  ollama_model, &run_reason);
         if (result != NULL) {
             *out = result;
             if (info != NULL) {
@@ -1513,7 +2502,7 @@ bool postprocess_run(PostProvider provider, PostModel model, const char *lang,
     }
     const char *rules_reason = NULL;
     char *result = rules->run(input, model_name, language, timeout_seconds, output_path,
-                              &rules_reason);
+                              ollama_model, &rules_reason);
     if (result == NULL) {
         return false;
     }
