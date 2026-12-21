@@ -8,6 +8,7 @@ APP="$ROOT/dist/Smersh.app"
 GUI="$APP/Contents/MacOS/Smersh"
 DAEMON="$APP/Contents/Helpers/smersh-daemon"
 WHISPER="$APP/Contents/Helpers/whisper-cli"
+LLAMA="$APP/Contents/Helpers/llama-completion"
 MODEL="$APP/Contents/Resources/models/ggml-large-v3-turbo-q5_0.bin"
 STATUS="$HOME/.local/state/smersh/status.json"
 IDLE_WAIT="${IDLE_WAIT:-30}"
@@ -61,11 +62,18 @@ for f in "Contents/Info.plist" "Contents/MacOS/Smersh" \
          "Contents/Helpers/smersh-pb" "Contents/Helpers/smersh-cli" \
          "Contents/Helpers/smersh-llm" \
          "Contents/Helpers/whisper-cli" \
+         "Contents/Helpers/llama-completion" \
          "Contents/Resources/AppIcon.icns" \
+         "Contents/Resources/licenses/llama.cpp-LICENSE.txt" \
          "Contents/Resources/models/ggml-large-v3-turbo-q5_0.bin"; do
     if [ -f "$APP/$f" ]; then ok "$f"; else bad "missing $f"; fi
 done
 for lib in libwhisper.1.dylib libggml.0.dylib libggml-base.0.dylib libomp.dylib; do
+    if [ -f "$APP/Contents/Frameworks/$lib" ]; then ok "Frameworks/$lib"; else bad "missing $lib"; fi
+done
+for lib in libggml-base.1.dylib libggml-blas.1.dylib libggml-cpu.1.dylib \
+           libggml-metal.1.dylib libggml-rpc.1.dylib libggml.1.dylib \
+           libllama-common.1.dylib libllama-completion-impl.dylib libllama.1.dylib; do
     if [ -f "$APP/Contents/Frameworks/$lib" ]; then ok "Frameworks/$lib"; else bad "missing $lib"; fi
 done
 for backend in libggml-metal.so libggml-blas.so libggml-cpu-apple_m4.so; do
@@ -120,7 +128,7 @@ abs_bad=0
 for bin in "$GUI" "$DAEMON" "$APP/Contents/Helpers/smersh-rec" \
            "$APP/Contents/Helpers/smersh-pb" "$APP/Contents/Helpers/smersh-cli" \
            "$APP/Contents/Helpers/smersh-llm" \
-           "$WHISPER" "$APP/Contents/Helpers/"*.so \
+           "$WHISPER" "$LLAMA" "$APP/Contents/Helpers/"*.so \
            "$APP/Contents/Frameworks/"*.dylib; do
     if otool -L "$bin" 2>/dev/null | grep -Eq '(/opt/homebrew/|/usr/local/)'; then
         bad "absolute path in $bin"
@@ -151,6 +159,14 @@ if "$WHISPER" --version >/dev/null 2>&1; then
 else
     bad "bundled whisper-cli does not start"
 fi
+
+llama_version_out="$("$LLAMA" --version 2>&1 || true)"
+if printf '%s' "$llama_version_out" | grep -Fq 'build 13578' && \
+   printf '%s' "$llama_version_out" | grep -Fq '58b4833a3'; then
+    ok "bundled llama-completion pinned build 13578 / commit 58b4833a3"
+else
+    bad "unexpected bundled llama-completion version: $llama_version_out"
+fi
 if command -v say >/dev/null 2>&1 && say -v '?' 2>/dev/null | grep -q '^Milena '; then
     say -v Milena -o "$TMP/speech.aiff" "проверка распознавания речи" 2>/dev/null
     afconvert -f WAVE -d LEI16@16000 -c 1 "$TMP/speech.aiff" "$TMP/speech.wav" >/dev/null 2>&1
@@ -171,6 +187,11 @@ if "$TMP/copy/Smersh.app/Contents/Helpers/whisper-cli" --version >/dev/null 2>&1
     ok "bundled whisper-cli works from a copied app"
 else
     bad "bundled whisper-cli fails from a copied app"
+fi
+if "$TMP/copy/Smersh.app/Contents/Helpers/llama-completion" --version >/dev/null 2>&1; then
+    ok "bundled llama-completion works from a copied app"
+else
+    bad "bundled llama-completion fails from a copied app"
 fi
 if [ -x "$TMP/copy/Smersh.app/Contents/MacOS/Smersh" ] && \
    [ -x "$TMP/copy/Smersh.app/Contents/Helpers/smersh-daemon" ]; then
@@ -224,8 +245,8 @@ if GUI_PID="$(wait_for_pid "$GUI")"; then
             fi
             gui_rss=$(ps -o rss= -p "$GUI_PID" 2>/dev/null | tr -d ' ')
             [ -n "$gui_rss" ] && ok "GUI RSS ${gui_rss} KB (not part of the 10 MB engine budget)"
-            helpers=$(pgrep -f 'smersh-(rec|pb|llm)|whisper-cli' | wc -l | tr -d ' ')
-            if [ "$helpers" = "0" ]; then ok "no recording/paste/post/whisper helpers while idle"; else bad "$helpers helper(s) resident while idle"; fi
+            helpers=$(pgrep -f 'smersh-(rec|pb|llm)|whisper-cli|llama-completion' | wc -l | tr -d ' ')
+            if [ "$helpers" = "0" ]; then ok "no recording/paste/post/whisper/llama helpers while idle"; else bad "$helpers helper(s) resident while idle"; fi
         else
             bad "engine exited during idle measurement"
         fi

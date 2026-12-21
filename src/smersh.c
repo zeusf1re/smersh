@@ -350,14 +350,160 @@ static bool create_private_file(const char *path) {
     return true;
 }
 
+#define POST_META_MAX_BYTES 256u
+
+typedef struct {
+    bool have_result;
+    bool have_fallback;
+    char result[16];
+    char fallback[32];
+} PostMeta;
+
+/* Fixed fallback reason tokens written by smersh-llm in `<output>.meta`.
+   Keep this list in sync with the reason strings in src/postprocess.c; the
+   helper and daemon are separate binaries, so each validates independently. */
+static bool post_meta_reason_valid(const char *s) {
+    static const char *const allowed[] = {
+        "model_missing", "bin_missing", "spawn_failed", "timeout",
+        "exit_nonzero", "waitpid_failed", "empty_output", "invalid_output",
+        "artifact", "too_long", "too_short", "input_too_long",
+        "invalid_input", "prompt_write_failed", "output_create_failed",
+        "path_too_long", "out_of_memory", "provider_unavailable",
+    };
+    for (size_t i = 0; i < sizeof(allowed) / sizeof(allowed[0]); i++) {
+        if (strcmp(s, allowed[i]) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Reads and strictly validates the bounded `<post_out>.meta` sidecar. Only
+   fixed `result=<rules|llama|ollama>` and optional `fallback=<token>` lines
+   are accepted. Returns false on missing/unreadable/malformed files so the
+   caller can keep the safe existing log line. */
+static bool read_post_meta(PostMeta *out) {
+    memset(out, 0, sizeof(*out));
+    if (g_post_out_path[0] == '\0') {
+        return false;
+    }
+    char path[SMERSH_PATH_MAX];
+    int pn = snprintf(path, sizeof(path), "%s.meta", g_post_out_path);
+    if (pn < 0 || (size_t)pn >= sizeof(path)) {
+        return false;
+    }
+    int fd = open(path, O_RDONLY | O_NOFOLLOW);
+    if (fd < 0) {
+        return false;
+    }
+    struct stat st;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0 ||
+        (unsigned long long)st.st_size > POST_META_MAX_BYTES) {
+        close(fd);
+        return false;
+    }
+    char buf[POST_META_MAX_BYTES + 1];
+    size_t size = (size_t)st.st_size;
+    size_t off = 0;
+    while (off < size) {
+        ssize_t r = read(fd, buf + off, size - off);
+        if (r < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            close(fd);
+            return false;
+        }
+        if (r == 0) {
+            break;
+        }
+        off += (size_t)r;
+    }
+    close(fd);
+    if (off != size || memchr(buf, '\0', off) != NULL) {
+        return false;
+    }
+    buf[off] = '\0';
+
+    size_t pos = 0;
+    while (pos < off) {
+        size_t end = pos;
+        while (end < off && buf[end] != '\n') {
+            end++;
+        }
+        if (end >= off || end == pos) {
+            return false;
+        }
+        size_t len = end - pos;
+        if (len > 72) {
+            return false;
+        }
+        if (len > 7 && memcmp(buf + pos, "result=", 7) == 0) {
+            if (out->have_result || len - 7 >= sizeof(out->result)) {
+                return false;
+            }
+            char val[16];
+            memcpy(val, buf + pos + 7, len - 7);
+            val[len - 7] = '\0';
+            if (strcmp(val, "rules") != 0 && strcmp(val, "llama") != 0 &&
+                strcmp(val, "ollama") != 0) {
+                return false;
+            }
+            snprintf(out->result, sizeof(out->result), "%s", val);
+            out->have_result = true;
+        } else if (len > 9 && memcmp(buf + pos, "fallback=", 9) == 0) {
+            if (out->have_fallback || len - 9 >= sizeof(out->fallback)) {
+                return false;
+            }
+            char val[32];
+            memcpy(val, buf + pos + 9, len - 9);
+            val[len - 9] = '\0';
+            if (!post_meta_reason_valid(val)) {
+                return false;
+            }
+            snprintf(out->fallback, sizeof(out->fallback), "%s", val);
+            out->have_fallback = true;
+        } else {
+            return false;
+        }
+        pos = end + 1;
+    }
+    if (!out->have_result) {
+        return false;
+    }
+    if (out->have_fallback && strcmp(out->result, "rules") != 0) {
+        return false;
+    }
+    return true;
+}
+
+/* The helper runs as its own process-group leader (pgid == pid); killing the
+   negative pid also reaches llama-completion and any grandchildren it spawned. */
+static void kill_post_process_group(pid_t pid) {
+    if (pid > 0) {
+        kill(-pid, SIGKILL);
+        kill(pid, SIGKILL);
+    }
+}
+
 static void post_cleanup_files(void) {
+    if (g_post_out_path[0] != '\0') {
+        char extra[SMERSH_PATH_MAX];
+        if (snprintf(extra, sizeof(extra), "%s.prompt", g_post_out_path) < (int)sizeof(extra)) {
+            unlink(extra);
+        }
+        if (snprintf(extra, sizeof(extra), "%s.llama-out", g_post_out_path) < (int)sizeof(extra)) {
+            unlink(extra);
+        }
+        if (snprintf(extra, sizeof(extra), "%s.meta", g_post_out_path) < (int)sizeof(extra)) {
+            unlink(extra);
+        }
+        unlink(g_post_out_path);
+        g_post_out_path[0] = '\0';
+    }
     if (g_post_in_path[0] != '\0') {
         unlink(g_post_in_path);
         g_post_in_path[0] = '\0';
-    }
-    if (g_post_out_path[0] != '\0') {
-        unlink(g_post_out_path);
-        g_post_out_path[0] = '\0';
     }
     if (g_post_err_path[0] != '\0') {
         unlink(g_post_err_path);
@@ -535,7 +681,14 @@ static void complete_transcript(char *text, double elapsed) {
 }
 
 static void finish_postprocess(int status, const char *forced_reason) {
+    pid_t finished_pid = g_post_pid;
     g_post_pid = -1;
+    if (finished_pid > 0) {
+        /* Reap any descendants left in the helper's process group, e.g. a
+           llama child still alive after the helper's internal timeout. The
+           helper itself was already reaped by waitpid; kill only the group. */
+        kill(-finished_pid, SIGKILL);
+    }
     double elapsed = CFAbsoluteTimeGetCurrent() - g_post_started;
     char *fallback = g_post_pre_text;
     g_post_pre_text = NULL;
@@ -594,8 +747,20 @@ static void finish_postprocess(int status, const char *forced_reason) {
         final_text = fallback;
         fallback = NULL;
     } else {
-        log_info("post-processing finished (provider=%s, model=%s, elapsed=%.2f s, chars=%zu -> %zu)",
-                 provider, model, elapsed, strlen(fallback), strlen(final_text));
+        size_t in_chars = strlen(fallback);
+        size_t out_chars = strlen(final_text);
+        PostMeta meta;
+        bool have_meta = (exit_code == 0) && read_post_meta(&meta);
+        if (have_meta && strcmp(meta.result, "rules") == 0 && meta.have_fallback) {
+            log_warn("post-processing rules fallback (provider=%s, model=%s, elapsed=%.2f s, exit=%d, reason=%s, chars=%zu -> %zu)",
+                     provider, model, elapsed, exit_code, meta.fallback, in_chars, out_chars);
+        } else if (have_meta && strcmp(meta.result, provider) == 0) {
+            log_info("post-processing finished (provider=%s, model=%s, elapsed=%.2f s, chars=%zu -> %zu, result=%s)",
+                     provider, model, elapsed, in_chars, out_chars, meta.result);
+        } else {
+            log_info("post-processing finished (provider=%s, model=%s, elapsed=%.2f s, chars=%zu -> %zu)",
+                     provider, model, elapsed, in_chars, out_chars);
+        }
     }
     free(fallback);
     complete_transcript(final_text, whisper_elapsed);
@@ -625,7 +790,9 @@ static bool start_postprocess(char *text, double whisper_elapsed) {
         return false;
     }
 
-    const char *argv[13];
+    char timeout_arg[16];
+    snprintf(timeout_arg, sizeof(timeout_arg), "%d", g_cfg.post_timeout);
+    const char *argv[16];
     int n = 0;
     argv[n++] = helper;
     argv[n++] = "--provider";
@@ -638,6 +805,8 @@ static bool start_postprocess(char *text, double whisper_elapsed) {
     argv[n++] = g_post_in_path;
     argv[n++] = "--output";
     argv[n++] = g_post_out_path;
+    argv[n++] = "--timeout";
+    argv[n++] = timeout_arg;
     argv[n] = NULL;
 
     posix_spawn_file_actions_t actions;
@@ -647,8 +816,25 @@ static bool start_postprocess(char *text, double whisper_elapsed) {
     posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, g_post_err_path,
                                      O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0600);
 
+    /* Start smersh-llm as its own process-group leader so timeout/shutdown
+       kills also reach llama-completion and any grandchildren it spawned. */
+    posix_spawnattr_t attr;
+    int rc = posix_spawnattr_init(&attr);
+    bool attr_ready = (rc == 0);
+    if (rc == 0) {
+        rc = posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETPGROUP);
+    }
+    if (rc == 0) {
+        rc = posix_spawnattr_setpgroup(&attr, 0);
+    }
+
     pid_t pid = 0;
-    int rc = posix_spawn(&pid, helper, &actions, NULL, (char *const *)argv, environ);
+    if (rc == 0) {
+        rc = posix_spawn(&pid, helper, &actions, &attr, (char *const *)argv, environ);
+    }
+    if (attr_ready) {
+        posix_spawnattr_destroy(&attr);
+    }
     posix_spawn_file_actions_destroy(&actions);
     if (rc != 0) {
         log_warn("post-processing fallback (provider=%s, model=%s, elapsed=0.00 s, exit=-1, reason=spawn_failed, error=%s, chars=%zu)",
@@ -1121,13 +1307,13 @@ static void housekeeping(CFRunLoopTimerRef timer, void *info) {
             finish_postprocess(status, NULL);
         } else if (r < 0 && errno != EINTR) {
             log_warn("waitpid(post helper) failed: %s; killing helper", strerror(errno));
-            kill(g_post_pid, SIGKILL);
+            kill_post_process_group(g_post_pid);
             finish_postprocess(0, "waitpid_failed");
         } else {
             double elapsed = CFAbsoluteTimeGetCurrent() - g_post_started;
             if (elapsed > (double)g_post_timeout) {
                 log_error("post-processing timed out after %.2f s; killing helper", elapsed);
-                kill(g_post_pid, SIGKILL);
+                kill_post_process_group(g_post_pid);
                 status = 0;
                 waitpid(g_post_pid, &status, 0);
                 finish_postprocess(status, "timeout");
@@ -1203,7 +1389,7 @@ int main(void) {
         g_tr_pid = -1;
     }
     if (g_post_pid > 0) {
-        kill(g_post_pid, SIGKILL);
+        kill_post_process_group(g_post_pid);
         int status = 0;
         waitpid(g_post_pid, &status, 0);
         g_post_pid = -1;

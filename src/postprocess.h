@@ -1,9 +1,9 @@
 /*
  * Local post-processing seam for the smersh-llm helper.
  *
- * M1 ships the provider dispatch table and the conservative rule-based
- * cleaner. LLM providers (llama.cpp, Ollama) are added in later milestones;
- * when unavailable they fall back to the rule-based cleaner.
+ * The helper owns the provider dispatch table, the conservative rule-based
+ * cleaner and the llama.cpp provider. Ollama arrives in M4; unavailable
+ * providers fall back to the rule-based cleaner.
  */
 #ifndef SMERSH_POSTPROCESS_H
 #define SMERSH_POSTPROCESS_H
@@ -21,6 +21,14 @@ typedef enum {
     POST_MODEL_LIGHT = 0,
     POST_MODEL_SMART,
 } PostModel;
+
+/* Outcome metadata reported by postprocess_run(): which provider actually
+   produced the returned text and, when the rule-based cleaner was used as a
+   fallback, a fixed diagnostic reason token (never transcript text). */
+typedef struct {
+    PostProvider provider;
+    const char *fallback_reason;
+} PostRunInfo;
 
 const char *post_provider_name(PostProvider provider);
 const char *post_model_name(PostModel model);
@@ -41,11 +49,17 @@ PostModel post_model_parse(const char *name);
 char *postprocess_rules_clean(const char *input);
 
 /*
- * Runs the selected provider on `input`. If the provider is unavailable
- * (llama/ollama in M1), falls back to the rule-based cleaner. On success
- * returns true and stores a malloc'd string in `*out`.
+ * Runs the selected provider on `input`. If the provider is unavailable or
+ * returns invalid output, falls back to the rule-based cleaner. `timeout` is
+ * in seconds (used by LLM providers; at least 1); `output_path` is the
+ * helper's --output path and is used for private `.prompt`/`.llama-out`
+ * scratch files beside it. On success returns true and stores a malloc'd
+ * string in `*out`. When `info` is non-NULL it receives the provider that
+ * produced the returned text and, for a non-rules provider fallback, a fixed
+ * `fallback_reason` token.
  */
 bool postprocess_run(PostProvider provider, PostModel model, const char *lang,
-                     const char *input, char **out);
+                     const char *input, int timeout_seconds, const char *output_path,
+                     PostRunInfo *info, char **out);
 
 #endif

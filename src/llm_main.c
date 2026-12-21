@@ -4,10 +4,14 @@
  * Usage:
  *   smersh-llm --provider <rules|llama|ollama> --model <light|smart>
  *              --lang <lang> --input <file> --output <file>
+ *              [--timeout <seconds>]
  *
  * Reads UTF-8 text from --input, runs the selected provider (llama/ollama
- * fall back to the rule-based cleaner in M1), and writes UTF-8 text to
- * --output. Never prints transcript text; errors are metadata-only.
+ * fall back to the rule-based cleaner when unavailable or invalid), and
+ * writes UTF-8 text to --output. For llama/ollama providers it also writes a
+ * private `<output>.meta` sidecar with fixed result/fallback tokens (never
+ * transcript text) so the daemon can log provider fallbacks. Never prints
+ * transcript text; errors are metadata-only.
  *
  * Exit codes: 0 ok, 2 bad arguments, 3 input read failure,
  *             4 post-processing failure, 5 output write failure.
@@ -74,12 +78,39 @@ static bool write_output_file(const char *path, const char *data, size_t len) {
     return ok;
 }
 
+/* Writes fixed `result=<provider>` / `fallback=<reason>` metadata beside the
+   helper output. Only static provider/reason tokens are formatted here; the
+   transcript never enters the sidecar. */
+static void write_meta_file(const char *output_path, const PostRunInfo *info) {
+    char meta_path[4096];
+    int pn = snprintf(meta_path, sizeof(meta_path), "%s.meta", output_path);
+    if (pn < 0 || (size_t)pn >= sizeof(meta_path)) {
+        return;
+    }
+    char meta[96];
+    const char *result_name = post_provider_name(info->provider);
+    int mn;
+    if (info->fallback_reason != NULL) {
+        mn = snprintf(meta, sizeof(meta), "result=%s\nfallback=%s\n", result_name,
+                      info->fallback_reason);
+    } else {
+        mn = snprintf(meta, sizeof(meta), "result=%s\n", result_name);
+    }
+    if (mn <= 0 || (size_t)mn >= sizeof(meta)) {
+        return;
+    }
+    if (!write_output_file(meta_path, meta, (size_t)mn)) {
+        unlink(meta_path);
+    }
+}
+
 int main(int argc, char **argv) {
     const char *provider_arg = NULL;
     const char *model_arg = NULL;
     const char *lang_arg = NULL;
     const char *input_path = NULL;
     const char *output_path = NULL;
+    int timeout_seconds = 15;
 
     for (int i = 1; i < argc; i++) {
         const char *arg = argv[i];
@@ -93,6 +124,15 @@ int main(int argc, char **argv) {
             input_path = argv[++i];
         } else if (strcmp(arg, "--output") == 0 && i + 1 < argc) {
             output_path = argv[++i];
+        } else if (strcmp(arg, "--timeout") == 0 && i + 1 < argc) {
+            const char *value = argv[++i];
+            char *end = NULL;
+            long parsed = strtol(value, &end, 10);
+            if (end == value || *end != '\0' || parsed < 1 || parsed > 120) {
+                fprintf(stderr, "smersh-llm: invalid timeout\n");
+                return 2;
+            }
+            timeout_seconds = (int)parsed;
         } else {
             fprintf(stderr, "smersh-llm: invalid arguments\n");
             return 2;
@@ -122,7 +162,9 @@ int main(int argc, char **argv) {
     char *output = NULL;
     PostProvider provider = post_provider_parse(provider_arg);
     PostModel model = post_model_parse(model_arg);
-    if (!postprocess_run(provider, model, lang_arg, input, &output) || output == NULL) {
+    PostRunInfo info = {0};
+    if (!postprocess_run(provider, model, lang_arg, input, timeout_seconds, output_path,
+                         &info, &output) || output == NULL) {
         fprintf(stderr, "smersh-llm: post-processing failed\n");
         free(input);
         return 4;
@@ -135,5 +177,8 @@ int main(int argc, char **argv) {
         return 5;
     }
     free(output);
+    if (provider != POST_PROVIDER_RULES) {
+        write_meta_file(output_path, &info);
+    }
     return 0;
 }

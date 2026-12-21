@@ -11,9 +11,10 @@ The feature is **off by default** and never uses a cloud service.
 ## Fixed decisions
 
 - **Engine:** bundle llama.cpp as a helper binary (MIT). Start with the
-  one-shot CLI (`llama-cli` / equivalent) behind a provider seam; do not keep a
-  persistent `llama-server` process in R1. Revisit only if M2 measurements show
-  CLI latency/flags are unacceptable.
+  one-shot CLI (`llama-completion`, equivalent to the old one-shot
+  `llama-cli`) behind a provider seam; do not keep a persistent
+  `llama-server` process in R1. Revisit only if M2 measurements show CLI
+  latency/flags are unacceptable.
 - **No SwiftPM/Xcode:** keep the current `clang`/`swiftc` build. Add a separate
   `smersh-llm` helper in `Contents/Helpers` (same packaging/rewrite/sign
   pattern as `whisper-cli`); do not link llama.cpp into the daemon or GUI.
@@ -79,7 +80,69 @@ auto-download on toggle.
 
 Prompting requirements: disable thinking (`enable_thinking:false` /
 `reasoning_effort:none` or the pinned CLI equivalent), temperature 0, bounded
-output, reject thinking/markdown artifacts and absurdly long output.
+output, reject thinking/ChatML/template markers and Markdown code fences, and
+reject absurdly long output.
+
+## M2 implementation notes (llama.cpp provider)
+
+- **Pinned engine:** llama.cpp `b13578` (version `1.2.0-dev`, commit
+  `58b4833a3`), prebuilt artifact `llama-b13578-bin-macos-arm64.tar.gz`,
+  SHA-256 `e12f19fb5564ddc0e198f4f75efbd11dc00b2037d3bb831ebe30f272d33e38fa`.
+  `scripts/fetch-vendor.sh` verifies the tarball checksum, stages it in
+  `vendor/llama/` (with `.version` set to `b13578`), `scripts/build-app.sh`
+  checks `.version` and bundles `Contents/Helpers/llama-completion` plus the
+  llama/ggml dylib closure and `llama.cpp-LICENSE.txt`; `scripts/check.sh`
+  asserts the bundled `--version` reports build `13578` and commit `58b4833a3`.
+- **One-shot invocation:** `smersh-llm` runs `llama-completion` once per
+  dictation with `-no-cnv` (no interactive conversation loop), `-f <prompt>`
+  (private mode-0600 file), `-n <bounded>`, `-c 8192`, `--temp 0`, `--top-k 1`,
+  `--top-p 1`, `--offline` (no network access), `--no-escape` (llama.cpp
+  otherwise processes backslash escapes in `-f` prompts, which corrupts
+  dictated backslashes), `--no-display-prompt`, `-co off`, `-lv 0` and
+  `--no-perf`. In `-no-cnv` mode `llama-completion` prints generated tokens to
+  stdout and appends the EOG trailer ` [end of text]`; the helper strips
+  trailing exact trailer(s) before validation. The helper builds the Qwen3.5
+  ChatML prompt manually:
+  `<|im_start|>system\n...<|im_end|>\n<|im_start|>user\n...` then the official
+  `enable_thinking` not-true generation prefix
+  `<|im_start|>assistant\n<think>\n\n</think>\n\n` (plus one extra trailing
+  newline because llama.cpp `-f` pops one newline when reading the file).
+- **System prompts:** chosen and verified against the official light model
+  (Qwen3.5-2B Q4_K_M). The earlier generic "fix obvious fillers" wording made
+  the model return the input unchanged; the prompts now name concrete filler
+  words and forbid paraphrasing/shortening:
+  - RU: `Ты редактор устной речи. Убери слова-паразиты (эээ, эм, ну, короче, как бы, вот, типа, значит) и повторы слов. Исправь пунктуацию. Не пересказывай и не сокращай остальной текст. Верни только исправленный текст без кавычек и пояснений.`
+  - EN: `You are an editor of spoken text. Remove filler words (uh, um, like, you know, so, actually, basically) and repeated words. Fix punctuation. Do not paraphrase or shorten the rest. Return ONLY the cleaned text without quotes or explanations.`
+  The prompt is selected by `--lang` (`ru`/`en`) or by Cyrillic detection
+  when `--lang auto`.
+- **Bounds and validation:** LLM input is capped at 8000 bytes (longer input
+  falls back to rules); `n_predict` is clamped to 256–4096 so allowed input
+  cannot hit the output-token cap. Output is rejected (rules fallback) when it
+  is empty/whitespace (trailing exact ` [end of text]` trailer(s) are stripped
+  first, re-trimming trailing whitespace after each strip, then outer
+  whitespace is trimmed; trailer-only output yields `empty_output`), invalid
+  UTF-8 or contains NUL, has no ASCII alphanumeric or Latin/Greek/Cyrillic
+  letter (underscore `_` alone yields `invalid_output`), contains thinking tags
+  (`<think`, `</think`, `<thinking`, `</thinking`), ChatML/template markers
+  (`<|`, `|>`) or Markdown code fences (`` ``` ``), exceeds
+  `input_len*2 + 128` bytes, or for inputs of at least 64 bytes is shorter than
+  `input_len/4` bytes (truncation/refusal guard). Other model-added Markdown
+  formatting (for example `**bold**` or `# headings`) is not fully sanitized.
+- **Metadata sidecar:** for `llama`/`ollama` providers the helper writes a
+  private mode-0600 `<output>.meta` file with fixed lines only
+  (`result=<rules|llama|ollama>` and, on rules fallback,
+  `fallback=<fixed_reason_token>` such as `model_missing`, `bin_missing`,
+  `spawn_failed`, `timeout`, `exit_nonzero`, `empty_output`, `invalid_output`,
+  `artifact`, `too_long`, `too_short`, `input_too_long`). It never contains
+  transcript text. The daemon reads the bounded sidecar after helper exit 0,
+  logs `post-processing finished (... result=llama)` or `post-processing rules
+  fallback (provider=..., reason=...)`, and unlinks `<output>.meta` with the
+  other post-processing temp files. The `rules` provider does not write a
+  sidecar.
+- **Model presets:** `light` = `Qwen3.5-2B-Q4_K_M.gguf` (`unsloth/Qwen3.5-2B-GGUF`),
+  `smart` = `Qwen3.5-9B-Q4_K_M.gguf` (`unsloth/Qwen3.5-9B-GGUF`), stored in
+  `~/.local/share/smersh/models/llm/` (test overrides `SMERSH_LLM_MODEL_DIR`,
+  `SMERSH_LLAMA_BIN`, `SMERSH_POST_HELPER`).
 
 ## Milestones
 

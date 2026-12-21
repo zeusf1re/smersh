@@ -65,7 +65,8 @@ $SWIFTC -O -parse-as-library -target arm64-apple-macosx27.0 -sdk "$SDK" \
 echo "build: assembling $APP"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Helpers" \
-         "$APP/Contents/Frameworks" "$APP/Contents/Resources/models"
+         "$APP/Contents/Frameworks" "$APP/Contents/Resources/models" \
+         "$APP/Contents/Resources/licenses"
 
 cp "$ROOT/resources/Info.plist" "$APP/Contents/Info.plist"
 if [ ! -f "$ROOT/resources/AppIcon.icns" ]; then
@@ -105,6 +106,34 @@ if [ -x "$VENDOR/whisper-cli" ]; then
 else
     echo "build: WARNING: vendor/whisper-cli missing; app will use Homebrew if available" >&2
 fi
+
+# Pinned llama.cpp one-shot engine (M2): llama-completion + dylib closure.
+LLAMA_VERSION="b13578"
+LLAMA_LIBS="libggml-base.1.dylib libggml-blas.1.dylib libggml-cpu.1.dylib libggml-metal.1.dylib libggml-rpc.1.dylib libggml.1.dylib libllama-common.1.dylib libllama-completion-impl.dylib libllama.1.dylib"
+LLAMA_VENDOR="$VENDOR/llama"
+if [ ! -x "$LLAMA_VENDOR/llama-completion" ]; then
+    echo "build: missing vendor/llama/llama-completion (run scripts/fetch-vendor.sh)" >&2
+    exit 1
+fi
+if [ ! -f "$LLAMA_VENDOR/.version" ] || [ "$(cat "$LLAMA_VENDOR/.version")" != "$LLAMA_VERSION" ]; then
+    echo "build: vendor/llama/.version is missing or not $LLAMA_VERSION (run scripts/fetch-vendor.sh)" >&2
+    exit 1
+fi
+install -m 755 "$LLAMA_VENDOR/llama-completion" "$APP/Contents/Helpers/llama-completion"
+for lib in $LLAMA_LIBS; do
+    if [ ! -f "$LLAMA_VENDOR/$lib" ]; then
+        echo "build: missing vendor/llama/$lib (run scripts/fetch-vendor.sh)" >&2
+        exit 1
+    fi
+    cp -L "$LLAMA_VENDOR/$lib" "$APP/Contents/Frameworks/$lib"
+    chmod u+w "$APP/Contents/Frameworks/$lib"
+done
+if [ ! -f "$LLAMA_VENDOR/LICENSE" ]; then
+    echo "build: missing vendor/llama/LICENSE (run scripts/fetch-vendor.sh)" >&2
+    exit 1
+fi
+install -m 644 "$LLAMA_VENDOR/LICENSE" \
+    "$APP/Contents/Resources/licenses/llama.cpp-LICENSE.txt"
 
 MODEL_SRC="$VENDOR/models/$MODEL_NAME"
 if [ -f "$MODEL_SRC" ]; then
@@ -157,6 +186,20 @@ if [ -f "$APP/Contents/Helpers/whisper-cli" ]; then
     done
 fi
 
+if [ -f "$APP/Contents/Helpers/llama-completion" ]; then
+    echo "build: fixing llama-completion dependencies"
+    rewrite_deps "$APP/Contents/Helpers/llama-completion" "executable_path/../Frameworks"
+    install_name_tool -add_rpath "@executable_path/../Frameworks" \
+        "$APP/Contents/Helpers/llama-completion" 2>/dev/null || true
+
+    for lib in $LLAMA_LIBS; do
+        f="$APP/Contents/Frameworks/$lib"
+        [ -f "$f" ] || continue
+        install_name_tool -id "@rpath/$lib" "$f"
+        rewrite_deps "$f" "loader_path"
+    done
+fi
+
 # ---------------------------------------------------------------------------
 # Verify there are no absolute Homebrew references left.
 # ---------------------------------------------------------------------------
@@ -171,7 +214,9 @@ check_binary() {
 for bin in "$APP/Contents/MacOS/Smersh" "$APP/Contents/Helpers/smersh-daemon" \
            "$APP/Contents/Helpers/smersh-rec" "$APP/Contents/Helpers/smersh-pb" \
            "$APP/Contents/Helpers/smersh-llm" \
-           "$APP/Contents/Helpers/whisper-cli" "$APP/Contents/Helpers/"*.so \
+           "$APP/Contents/Helpers/whisper-cli" \
+           "$APP/Contents/Helpers/llama-completion" \
+           "$APP/Contents/Helpers/"*.so \
            "$APP/Contents/Frameworks/"*.dylib; do
     [ -f "$bin" ] && check_binary "$bin"
 done
@@ -183,6 +228,7 @@ done
 echo "build: signing (ad-hoc)"
 for f in "$APP/Contents/Frameworks/"*.dylib "$APP/Contents/Helpers/"*.so \
          "$APP/Contents/Helpers/whisper-cli" \
+         "$APP/Contents/Helpers/llama-completion" \
          "$APP/Contents/Helpers/smersh-daemon" "$APP/Contents/Helpers/smersh-rec" \
          "$APP/Contents/Helpers/smersh-pb" "$APP/Contents/Helpers/smersh-llm" \
          "$APP/Contents/MacOS/Smersh"; do
