@@ -81,7 +81,8 @@ post_timeout=15
 Add the keys to `smersh_config`/`config_load`, GUI `SmershConfig`/`readConfig`/
 `saveConfig` template, reload log and diagnostics; old configs remain valid.
 Test-only overrides (not in settings UI): `SMERSH_POST_HELPER`,
-`SMERSH_LLAMA_BIN`, `SMERSH_LLM_MODEL_DIR`.
+`SMERSH_LLAMA_BIN`, `SMERSH_LLM_MODEL_DIR`, `SMERSH_OLLAMA_URL`,
+`SMERSH_CURL_BIN`.
 
 ## Model presets and storage
 
