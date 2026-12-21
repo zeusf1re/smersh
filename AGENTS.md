@@ -148,3 +148,65 @@
 `SMERSH_TEST_URL`, `SMERSH_TEST_TOKEN` и (для xcodebuild test runner)
 `TEST_RUNNER_SMERSH_TEST_URL`, `TEST_RUNNER_SMERSH_TEST_TOKEN`.
 Без них UI-тесты пропускаются (`XCTSkip`), unit-тесты всё равно идут.
+
+## Pi: проектные субагенты и оркестрация (macOS-релизы R1–R4)
+
+Для macOS-релизов из `ROADMAP.md` (R1–R4; R5 — личное, не публиковать)
+используются отдельные проектные роли в `.pi/agents/`. Роли `ios-*` остаются
+для iOS-задач и не переиспользуются для macOS-релизов. Модели builtin-ролей
+(`scout`, `oracle`) задаются переопределениями в `~/.pi/agent/settings.json`.
+
+| Роль | Агент | Модель | Доступ |
+|---|---|---|---|
+| TeamLid (lead-сессия) | текущая сессия | flash / max | всё |
+| Разведка кода | builtin `scout` | flash / high | read-only + bash |
+| Исследование доков/API | `mac-researcher` | flash / high | read-only + bash/curl |
+| Архитектура, спорные решения | builtin `oracle` | flash / max | read-only |
+| Единственный исполнитель | `mac-worker` | flash / high | read/grep/find/ls/bash/edit/write |
+| Ревью (фокус A: корректность/edge cases) | `mac-reviewer` | v4-pro / max | read-only + bash |
+| Ревью (фокус B: UX/приватность/ресурсы/тесты) | `mac-reviewer-flash` | flash / max | read-only + bash |
+| Сборка, тесты, проверка | `mac-verifier` | flash / max | read-only + bash |
+
+Правила:
+- Исходники/конфиги/тесты macOS-приложения меняет **только `mac-worker`**.
+  `mac-reviewer`, `mac-reviewer-flash`, `mac-verifier`, `mac-researcher`, `oracle`
+  и `scout` не редактируют репозиторий и не делают коммиты.
+- `mac-worker` не коммитит и не пушит сам; изменения остаются в рабочем дереве
+  для ревью/проверки. Коммиты и релиз делает lead после прохождения гейтов.
+  Пуш, теги, `make release` и установка в `/Applications` — только по явной
+  просьбе пользователя.
+- Каждый milestone: бриф воркеру (цель, файлы, ограничения, критерии приёмки,
+  что не трогать) → реализация → свежие `mac-reviewer` + `mac-reviewer-flash`
+  параллельно с разными фокусами → исправления воркером → повторный свежий
+  reviewer до отсутствия P0/P1 → `mac-verifier` (сборка/тесты/реальные
+  проверки) → приёмка lead.
+- `oracle` вызывается до начала крупной реализации и при каждом спорном
+  архитектурном/продуктовом решении (движок LLM, формат моделей, менеджер
+  моделей, интеграция в пайплайн, лимиты RAM, fallback, приватность). Он не
+  правит код.
+- `mac-researcher` проверяет только первоисточники (GitHub теги/исходники,
+  официальные доки, лицензии, model cards); запрещено выдумывать API, размеры,
+  SHA256 и бенчмарки; в отчёте — ссылки, версии и раздельно
+  факт/интерпретация/рекомендация.
+- `mac-verifier` не принимает «готово» без реально выполненных команд и
+  артефактов: результаты `make app` / `make check` или адресных тестов, exit
+  code, логи без токенов. Действия, требующие человека (говорить в микрофон,
+  выдавать OS-разрешения, визуально проверять UI, скачивать большую модель
+  без разрешения), явно перечисляет как BLOCKED, а не обходит. Учитывает, что
+  `make check` убивает запущенные копии `Smersh.app`, и не оставляет тестовые
+  данные в `~/.config/smersh/config` и истории.
+- Не считать задачу выполненной без прохождения гейтов reviewer + verifier.
+  Не расширять scope молча; недостающее решение — через `contact_supervisor`
+  (`reason: "need_decision"`) или вопрос пользователю.
+- Scope текущего релиза — только R1 (`ROADMAP.md`): опциональная локальная
+  постобработка LLM на macOS, off by default, без облачных LLM, без R2–R5.
+
+Команды macOS:
+- Сборка: `make app` (vendor/модель должны быть на месте; Homebrew
+  `whisper-cpp`, `ggml`, `libomp`, CommandLineTools; Xcode не нужен).
+- Автопроверки: `make check` (пересобирает app и проверяет bundle, smoke
+  распознавания, idle daemon; убивает запущенные `Smersh.app`).
+- Ручная установка для тестов: `NO_LAUNCH_AGENT=1 NO_START=1 ./scripts/install.sh`
+  затем `open /Applications/Smersh.app`.
+- Для изолированных тестов использовать `SMERSH_CONFIG=<temp>` и временные
+  каталоги, не засоряя реальный `~/.config/smersh/config`.
