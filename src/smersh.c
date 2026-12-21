@@ -8,10 +8,12 @@
  */
 #include <CoreFoundation/CoreFoundation.h>
 
+#include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
 #include <spawn.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -57,6 +59,16 @@ static double g_tr_started = 0;
 static bool g_tr_cpu = false;
 static char g_tr_out_path[SMERSH_PATH_MAX];
 static char g_tr_err_path[SMERSH_PATH_MAX];
+static pid_t g_post_pid = -1;
+static double g_post_started = 0;
+static double g_post_whisper_elapsed = 0;
+static int g_post_timeout = 0;
+static char g_post_provider[16];
+static char g_post_model[16];
+static char g_post_in_path[SMERSH_PATH_MAX];
+static char g_post_out_path[SMERSH_PATH_MAX];
+static char g_post_err_path[SMERSH_PATH_MAX];
+static char *g_post_pre_text = NULL;
 
 static const char *state_name(smersh_state state) {
     switch (state) {
@@ -291,6 +303,68 @@ static bool insert_text(const char *text) {
     return false;
 }
 
+static bool post_helper_path(char *dst, size_t cap) {
+    const char *env = getenv("SMERSH_POST_HELPER");
+    if (env != NULL && env[0] != '\0') {
+        snprintf(dst, cap, "%s", env);
+        return file_exists(dst);
+    }
+    snprintf(dst, cap, "%s/Helpers/smersh-llm", g_cfg.contents_dir);
+    return file_exists(dst);
+}
+
+/* Create/truncate a private temp file owned by the user (mode 0600). */
+static bool write_private_text_file(const char *path, const char *data, size_t len) {
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0600);
+    if (fd < 0) {
+        return false;
+    }
+    if (fchmod(fd, 0600) != 0) {
+        close(fd);
+        return false;
+    }
+    FILE *f = fdopen(fd, "wb");
+    if (f == NULL) {
+        close(fd);
+        return false;
+    }
+    bool ok = (len == 0) || (fwrite(data, 1, len, f) == len);
+    if (fclose(f) != 0) {
+        ok = false;
+    }
+    return ok;
+}
+
+static bool create_private_file(const char *path) {
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0600);
+    if (fd < 0) {
+        return false;
+    }
+    if (fchmod(fd, 0600) != 0) {
+        close(fd);
+        return false;
+    }
+    if (close(fd) != 0) {
+        return false;
+    }
+    return true;
+}
+
+static void post_cleanup_files(void) {
+    if (g_post_in_path[0] != '\0') {
+        unlink(g_post_in_path);
+        g_post_in_path[0] = '\0';
+    }
+    if (g_post_out_path[0] != '\0') {
+        unlink(g_post_out_path);
+        g_post_out_path[0] = '\0';
+    }
+    if (g_post_err_path[0] != '\0') {
+        unlink(g_post_err_path);
+        g_post_err_path[0] = '\0';
+    }
+}
+
 static void transcription_cleanup(void) {
     if (g_tr_out_path[0] != '\0') {
         unlink(g_tr_out_path);
@@ -308,6 +382,291 @@ static void transcription_cleanup(void) {
         }
         g_wav_path[0] = '\0';
     }
+    post_cleanup_files();
+    if (g_post_pre_text != NULL) {
+        free(g_post_pre_text);
+        g_post_pre_text = NULL;
+    }
+}
+
+static bool text_is_all_space(const char *s) {
+    if (s == NULL) {
+        return true;
+    }
+    for (const unsigned char *p = (const unsigned char *)s; *p != '\0'; p++) {
+        if (*p != ' ' && *p != '\t' && *p != '\r' && *p != '\n') {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* Strict UTF-8 validation (reject overlong forms, surrogates, out-of-range
+   code points and truncated sequences). Helper output must be valid UTF-8
+   before it is accepted into history or the clipboard. Keep validation rules
+   in sync with utf8_decode()/utf8_valid() in src/postprocess.c; the helper
+   and daemon are separate binaries, so each validates independently. */
+static bool utf8_sequence_valid(const unsigned char *s, size_t len, size_t *consumed) {
+    unsigned char c = s[0];
+    if (c < 0x80) {
+        *consumed = 1;
+        return true;
+    }
+    size_t n = 0;
+    uint32_t cp = 0;
+    if ((c & 0xE0) == 0xC0) {
+        n = 2;
+        cp = c & 0x1F;
+        if (cp < 2) {
+            return false;
+        }
+    } else if ((c & 0xF0) == 0xE0) {
+        n = 3;
+        cp = c & 0x0F;
+    } else if ((c & 0xF8) == 0xF0) {
+        n = 4;
+        cp = c & 0x07;
+        if (cp > 4) {
+            return false;
+        }
+    } else {
+        return false;
+    }
+    if (len < n) {
+        return false;
+    }
+    for (size_t i = 1; i < n; i++) {
+        if ((s[i] & 0xC0) != 0x80) {
+            return false;
+        }
+        cp = (cp << 6) | (uint32_t)(s[i] & 0x3F);
+    }
+    if ((n == 2 && cp < 0x80) || (n == 3 && cp < 0x800) || (n == 4 && cp < 0x10000)) {
+        return false;
+    }
+    if (cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) {
+        return false;
+    }
+    *consumed = n;
+    return true;
+}
+
+static bool text_is_valid_utf8(const char *s, size_t len) {
+    size_t i = 0;
+    while (i < len) {
+        size_t n = 0;
+        if (!utf8_sequence_valid((const unsigned char *)s + i, len - i, &n)) {
+            return false;
+        }
+        i += n;
+    }
+    return true;
+}
+
+/* True when `s` contains at least one letter or digit code point. Helper
+   output that is punctuation-only (for example "...") must never replace
+   the transcript. Mirrors cp_is_word() in src/postprocess.c: ASCII
+   alphanumerics plus common Latin/Greek/Cyrillic letter ranges. */
+static bool text_has_letter_or_digit(const char *s) {
+    size_t len = strlen(s);
+    size_t i = 0;
+    while (i < len) {
+        unsigned char c = (unsigned char)s[i];
+        if (c < 0x80) {
+            if (isalnum((int)c)) {
+                return true;
+            }
+            i++;
+            continue;
+        }
+        size_t n = 0;
+        if (!utf8_sequence_valid((const unsigned char *)s + i, len - i, &n) || n == 0) {
+            i++;
+            continue;
+        }
+        uint32_t cp = 0;
+        if (n == 2) {
+            cp = ((uint32_t)(c & 0x1F) << 6) |
+                 (uint32_t)((unsigned char)s[i + 1] & 0x3F);
+        } else if (n == 3) {
+            cp = ((uint32_t)(c & 0x0F) << 12) |
+                 ((uint32_t)((unsigned char)s[i + 1] & 0x3F) << 6) |
+                 (uint32_t)((unsigned char)s[i + 2] & 0x3F);
+        } else if (n == 4) {
+            cp = ((uint32_t)(c & 0x07) << 18) |
+                 ((uint32_t)((unsigned char)s[i + 1] & 0x3F) << 12) |
+                 ((uint32_t)((unsigned char)s[i + 2] & 0x3F) << 6) |
+                 (uint32_t)((unsigned char)s[i + 3] & 0x3F);
+        }
+        if ((cp >= 0x00C0 && cp <= 0x024F) || (cp >= 0x0370 && cp <= 0x03FF) ||
+            (cp >= 0x0400 && cp <= 0x04FF)) {
+            return true;
+        }
+        i += n;
+    }
+    return false;
+}
+
+static void complete_transcript(char *text, double elapsed) {
+    if (text == NULL || text[0] == '\0') {
+        log_error("refusing to insert empty transcript");
+        free(text);
+        transcription_cleanup();
+        set_state(STATE_IDLE);
+        return;
+    }
+    log_info("transcription finished in %.2f s: %zu chars", elapsed, strlen(text));
+    if (g_cfg.history) {
+        history_append(text, g_cfg.lang, g_last_record_seconds);
+    }
+    if (getenv("SMERSH_LOG_TEXT") != NULL) {
+        log_info("transcript: %s", text);
+    }
+    if (getenv("SMERSH_DEBUG_TEXT") != NULL) {
+        char path[SMERSH_PATH_MAX];
+        tmp_file_path(path, sizeof(path), "last.txt");
+        write_text_file(path, text, strlen(text));
+    }
+
+    insert_text(text);
+    free(text);
+    transcription_cleanup();
+    set_state(STATE_IDLE);
+}
+
+static void finish_postprocess(int status, const char *forced_reason) {
+    g_post_pid = -1;
+    double elapsed = CFAbsoluteTimeGetCurrent() - g_post_started;
+    char *fallback = g_post_pre_text;
+    g_post_pre_text = NULL;
+    double whisper_elapsed = g_post_whisper_elapsed;
+    const char *provider = g_post_provider;
+    const char *model = g_post_model;
+    int exit_code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+    char reason_buf[64];
+    const char *reason = forced_reason;
+
+    if (reason == NULL) {
+        if (!WIFEXITED(status)) {
+            snprintf(reason_buf, sizeof(reason_buf), "signal");
+            reason = reason_buf;
+        } else if (WEXITSTATUS(status) != 0) {
+            snprintf(reason_buf, sizeof(reason_buf), "exit_%d", WEXITSTATUS(status));
+            reason = reason_buf;
+        }
+    }
+
+    if (fallback == NULL) {
+        log_error("post-processing lost transcript state; returning to idle");
+        transcription_cleanup();
+        set_state(STATE_IDLE);
+        return;
+    }
+
+    char *final_text = NULL;
+    if (reason == NULL) {
+        size_t out_len = 0;
+        char *out = read_text_file(g_post_out_path, &out_len);
+        const size_t in_len = strlen(fallback);
+        if (out == NULL) {
+            reason = "output_unreadable";
+        } else if (out_len == 0) {
+            reason = "empty_output";
+        } else if (memchr(out, '\0', out_len) != NULL || !text_is_valid_utf8(out, out_len)) {
+            reason = "invalid_output";
+        } else if (text_is_all_space(out)) {
+            reason = "empty_output";
+        } else if (!text_has_letter_or_digit(out)) {
+            reason = "invalid_output";
+        } else if (out_len > in_len * 4 + 256) {
+            reason = "output_too_long";
+        } else {
+            final_text = out;
+            out = NULL;
+        }
+        free(out);
+    }
+
+    if (final_text == NULL) {
+        log_warn("post-processing fallback (provider=%s, model=%s, elapsed=%.2f s, exit=%d, reason=%s, chars=%zu)",
+                 provider, model, elapsed, exit_code, reason != NULL ? reason : "unknown",
+                 strlen(fallback));
+        final_text = fallback;
+        fallback = NULL;
+    } else {
+        log_info("post-processing finished (provider=%s, model=%s, elapsed=%.2f s, chars=%zu -> %zu)",
+                 provider, model, elapsed, strlen(fallback), strlen(final_text));
+    }
+    free(fallback);
+    complete_transcript(final_text, whisper_elapsed);
+}
+
+static bool start_postprocess(char *text, double whisper_elapsed) {
+    char helper[SMERSH_PATH_MAX];
+    if (!post_helper_path(helper, sizeof(helper))) {
+        log_warn("post-processing fallback (provider=%s, model=%s, elapsed=0.00 s, exit=-1, reason=helper_missing, chars=%zu)",
+                 g_cfg.post_provider, g_cfg.post_model, strlen(text));
+        return false;
+    }
+
+    tmp_file_path(g_post_in_path, sizeof(g_post_in_path), "post-in.txt");
+    tmp_file_path(g_post_out_path, sizeof(g_post_out_path), "post-out.txt");
+    tmp_file_path(g_post_err_path, sizeof(g_post_err_path), "post-err.txt");
+    if (!write_private_text_file(g_post_in_path, text, strlen(text))) {
+        log_warn("post-processing fallback (provider=%s, model=%s, elapsed=0.00 s, exit=-1, reason=input_write_failed, chars=%zu)",
+                 g_cfg.post_provider, g_cfg.post_model, strlen(text));
+        post_cleanup_files();
+        return false;
+    }
+    if (!create_private_file(g_post_out_path)) {
+        log_warn("post-processing fallback (provider=%s, model=%s, elapsed=0.00 s, exit=-1, reason=output_create_failed, chars=%zu)",
+                 g_cfg.post_provider, g_cfg.post_model, strlen(text));
+        post_cleanup_files();
+        return false;
+    }
+
+    const char *argv[13];
+    int n = 0;
+    argv[n++] = helper;
+    argv[n++] = "--provider";
+    argv[n++] = g_cfg.post_provider;
+    argv[n++] = "--model";
+    argv[n++] = g_cfg.post_model;
+    argv[n++] = "--lang";
+    argv[n++] = g_cfg.lang;
+    argv[n++] = "--input";
+    argv[n++] = g_post_in_path;
+    argv[n++] = "--output";
+    argv[n++] = g_post_out_path;
+    argv[n] = NULL;
+
+    posix_spawn_file_actions_t actions;
+    posix_spawn_file_actions_init(&actions);
+    posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
+    posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, "/dev/null", O_WRONLY, 0);
+    posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, g_post_err_path,
+                                     O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0600);
+
+    pid_t pid = 0;
+    int rc = posix_spawn(&pid, helper, &actions, NULL, (char *const *)argv, environ);
+    posix_spawn_file_actions_destroy(&actions);
+    if (rc != 0) {
+        log_warn("post-processing fallback (provider=%s, model=%s, elapsed=0.00 s, exit=-1, reason=spawn_failed, error=%s, chars=%zu)",
+                 g_cfg.post_provider, g_cfg.post_model, strerror(rc), strlen(text));
+        post_cleanup_files();
+        return false;
+    }
+
+    snprintf(g_post_provider, sizeof(g_post_provider), "%s", g_cfg.post_provider);
+    snprintf(g_post_model, sizeof(g_post_model), "%s", g_cfg.post_model);
+    g_post_timeout = g_cfg.post_timeout;
+    g_post_whisper_elapsed = whisper_elapsed;
+    g_post_started = CFAbsoluteTimeGetCurrent();
+    g_post_pid = pid;
+    g_post_pre_text = text;
+    log_info("post-processing started (provider=%s, model=%s, timeout=%d, chars=%zu, pid %d)",
+             g_post_provider, g_post_model, g_post_timeout, strlen(text), (int)pid);
+    return true;
 }
 
 static bool start_transcription(bool force_cpu) {
@@ -453,23 +812,12 @@ static void finish_transcription(int status) {
         return;
     }
 
-    log_info("transcription finished in %.2f s: %zu chars", elapsed, strlen(text));
-    if (g_cfg.history) {
-        history_append(text, g_cfg.lang, g_last_record_seconds);
+    if (g_cfg.post_enabled) {
+        if (start_postprocess(text, elapsed)) {
+            return;
+        }
     }
-    if (getenv("SMERSH_LOG_TEXT") != NULL) {
-        log_info("transcript: %s", text);
-    }
-    if (getenv("SMERSH_DEBUG_TEXT") != NULL) {
-        char path[SMERSH_PATH_MAX];
-        tmp_file_path(path, sizeof(path), "last.txt");
-        write_text_file(path, text, strlen(text));
-    }
-
-    insert_text(text);
-    free(text);
-    transcription_cleanup();
-    set_state(STATE_IDLE);
+    complete_transcript(text, elapsed);
 }
 
 static pid_t spawn_recorder(const char *helper, const char *path) {
@@ -690,8 +1038,11 @@ static void housekeeping(CFRunLoopTimerRef timer, void *info) {
     if (g_reload_config) {
         g_reload_config = 0;
         config_load();
-        log_info("config reloaded: lang=%s max_seconds=%d paste=%d sounds=%d threads=%d",
-                 g_cfg.lang, g_cfg.max_seconds, g_cfg.paste, g_cfg.sounds, g_cfg.threads);
+        log_info("config reloaded: lang=%s max_seconds=%d paste=%d sounds=%d threads=%d post=%d provider=%s model=%s ollama_model=%s timeout=%d",
+                 g_cfg.lang, g_cfg.max_seconds, g_cfg.paste, g_cfg.sounds, g_cfg.threads,
+                 g_cfg.post_enabled, g_cfg.post_provider, g_cfg.post_model,
+                 g_cfg.post_ollama_model[0] ? g_cfg.post_ollama_model : "(none)",
+                 g_cfg.post_timeout);
         history_prune();
         g_history_pruned_at = CFAbsoluteTimeGetCurrent();
     }
@@ -763,6 +1114,26 @@ static void housekeeping(CFRunLoopTimerRef timer, void *info) {
             finish_transcription(status);
         }
     }
+    if (g_post_pid > 0) {
+        int status = 0;
+        pid_t r = waitpid(g_post_pid, &status, WNOHANG);
+        if (r == g_post_pid) {
+            finish_postprocess(status, NULL);
+        } else if (r < 0 && errno != EINTR) {
+            log_warn("waitpid(post helper) failed: %s; killing helper", strerror(errno));
+            kill(g_post_pid, SIGKILL);
+            finish_postprocess(0, "waitpid_failed");
+        } else {
+            double elapsed = CFAbsoluteTimeGetCurrent() - g_post_started;
+            if (elapsed > (double)g_post_timeout) {
+                log_error("post-processing timed out after %.2f s; killing helper", elapsed);
+                kill(g_post_pid, SIGKILL);
+                status = 0;
+                waitpid(g_post_pid, &status, 0);
+                finish_postprocess(status, "timeout");
+            }
+        }
+    }
     reap_children();
 }
 
@@ -774,6 +1145,9 @@ int main(void) {
     log_info("Smersh %s starting (pid %d)", SMERSH_VERSION, (int)getpid());
     log_info("config: lang=%s max_seconds=%d paste=%d sounds=%d threads=%d",
              g_cfg.lang, g_cfg.max_seconds, g_cfg.paste, g_cfg.sounds, g_cfg.threads);
+    log_info("post-processing: enabled=%d provider=%s model=%s ollama_model=%s timeout=%d",
+             g_cfg.post_enabled, g_cfg.post_provider, g_cfg.post_model,
+             g_cfg.post_ollama_model[0] ? g_cfg.post_ollama_model : "(none)", g_cfg.post_timeout);
     history_prune();
     g_history_pruned_at = CFAbsoluteTimeGetCurrent();
     log_info("model=%s", g_cfg.model[0] ? g_cfg.model : "(not found)");
@@ -827,6 +1201,24 @@ int main(void) {
         int status = 0;
         waitpid(g_tr_pid, &status, 0);
         g_tr_pid = -1;
+    }
+    if (g_post_pid > 0) {
+        kill(g_post_pid, SIGKILL);
+        int status = 0;
+        waitpid(g_post_pid, &status, 0);
+        g_post_pid = -1;
+    }
+    if (g_post_pre_text != NULL) {
+        /* Shutting down mid-post-processing: finalize with the pre-processing
+           transcript instead of dropping it. Detach first so the pointer is
+           freed exactly once (complete_transcript/transcription_cleanup). */
+        char *pre_text = g_post_pre_text;
+        g_post_pre_text = NULL;
+        log_warn("shutdown during post-processing; finalizing with pre-processing text");
+        complete_transcript(pre_text, g_post_whisper_elapsed);
+        /* complete_transcript() sets state back to idle; keep the final
+           status.json consistent with the exited daemon. */
+        status_write_named("stopped");
     }
     transcription_cleanup();
     kill_all_children();

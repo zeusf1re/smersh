@@ -57,6 +57,11 @@ enum L10n {
         "Текст остаётся в буфере обмена — нажмите ⌘V в нужном приложении.":
             "Text stays on the clipboard. Press ⌘V in the target app.",
 
+        "Постобработка": "Post-processing",
+        "Улучшать текст после распознавания": "Improve text after recognition",
+        "Опционально: убрать филлеры и лишние пробелы в распознанном тексте. Работает локально, без облака; по умолчанию выключено.":
+            "Optional: clean fillers and extra whitespace after recognition. Runs locally with no cloud; off by default.",
+
         "Разрешения": "Permissions",
         "Микрофон": "Microphone",
         "Запросить": "Request",

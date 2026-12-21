@@ -59,6 +59,7 @@ if [ -d "$APP" ]; then ok "$APP"; else bad "missing $APP"; exit 1; fi
 for f in "Contents/Info.plist" "Contents/MacOS/Smersh" \
          "Contents/Helpers/smersh-daemon" "Contents/Helpers/smersh-rec" \
          "Contents/Helpers/smersh-pb" "Contents/Helpers/smersh-cli" \
+         "Contents/Helpers/smersh-llm" \
          "Contents/Helpers/whisper-cli" \
          "Contents/Resources/AppIcon.icns" \
          "Contents/Resources/models/ggml-large-v3-turbo-q5_0.bin"; do
@@ -118,6 +119,7 @@ echo "== no absolute Homebrew paths =="
 abs_bad=0
 for bin in "$GUI" "$DAEMON" "$APP/Contents/Helpers/smersh-rec" \
            "$APP/Contents/Helpers/smersh-pb" "$APP/Contents/Helpers/smersh-cli" \
+           "$APP/Contents/Helpers/smersh-llm" \
            "$WHISPER" "$APP/Contents/Helpers/"*.so \
            "$APP/Contents/Frameworks/"*.dylib; do
     if otool -L "$bin" 2>/dev/null | grep -Eq '(/opt/homebrew/|/usr/local/)'; then
@@ -177,6 +179,13 @@ else
     bad "GUI or daemon missing in copied app"
 fi
 
+echo "== post-processing =="
+if bash "$ROOT/scripts/test-postprocess.sh"; then
+    ok "post-processing tests passed"
+else
+    bad "post-processing tests failed"
+fi
+
 echo "== idle process =="
 pkill -f "^${GUI}( |$)" >/dev/null 2>&1 || true
 pkill -f "^${DAEMON}( |$)" >/dev/null 2>&1 || true
@@ -215,8 +224,8 @@ if GUI_PID="$(wait_for_pid "$GUI")"; then
             fi
             gui_rss=$(ps -o rss= -p "$GUI_PID" 2>/dev/null | tr -d ' ')
             [ -n "$gui_rss" ] && ok "GUI RSS ${gui_rss} KB (not part of the 10 MB engine budget)"
-            helpers=$(pgrep -f 'smersh-(rec|pb)|whisper-cli' | wc -l | tr -d ' ')
-            if [ "$helpers" = "0" ]; then ok "no recording/paste/whisper helpers while idle"; else bad "$helpers helper(s) resident while idle"; fi
+            helpers=$(pgrep -f 'smersh-(rec|pb|llm)|whisper-cli' | wc -l | tr -d ' ')
+            if [ "$helpers" = "0" ]; then ok "no recording/paste/post/whisper helpers while idle"; else bad "$helpers helper(s) resident while idle"; fi
         else
             bad "engine exited during idle measurement"
         fi

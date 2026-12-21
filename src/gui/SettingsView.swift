@@ -20,6 +20,13 @@ struct SettingsView: View {
         )
     }
 
+    private var postEnabledBinding: Binding<Bool> {
+        Binding(
+            get: { model.config.postEnabled != 0 },
+            set: { model.config.postEnabled = $0 ? 1 : 0 }
+        )
+    }
+
     var body: some View {
         Form {
             if model.runningFromDiskImage || model.hasQuarantine {
@@ -52,6 +59,13 @@ struct SettingsView: View {
                     Text(String(format: model.t("Максимальная длительность: %d с"),
                                 model.config.maxSeconds))
                 }
+            }
+
+            Section(model.t("Постобработка")) {
+                Toggle(model.t("Улучшать текст после распознавания"), isOn: postEnabledBinding)
+                Text(model.t("Опционально: убрать филлеры и лишние пробелы в распознанном тексте. Работает локально, без облака; по умолчанию выключено."))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
             }
 
             Section(model.t("Горячие клавиши")) {

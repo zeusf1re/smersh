@@ -35,6 +35,11 @@ struct SmershConfig: Equatable {
     var pttHotkey = HotkeyBinding.defaultPushToTalk
     var history = 1
     var historyDays = 90
+    var postEnabled = 0
+    var postProvider = "rules"
+    var postModel = "light"
+    var postOllamaModel = ""
+    var postTimeout = 15
     var netEnabled = 0
     var netPort = 8787
     var netToken = ""
@@ -263,6 +268,16 @@ final class AppModel: ObservableObject {
                 if mask != 0 { cfg.pttHotkey.modifiers = mask }
             case "history": cfg.history = Int(value) ?? cfg.history
             case "history_days": cfg.historyDays = Int(value) ?? cfg.historyDays
+            case "post_enabled": cfg.postEnabled = (Int(value) ?? cfg.postEnabled) != 0 ? 1 : 0
+            case "post_provider":
+                if ["rules", "llama", "ollama"].contains(value) { cfg.postProvider = value }
+            case "post_model":
+                if ["light", "smart"].contains(value) { cfg.postModel = value }
+            case "post_ollama_model": cfg.postOllamaModel = value
+            case "post_timeout":
+                if let timeout = Int(value) {
+                    cfg.postTimeout = min(max(timeout, 1), 120)
+                }
             case "net_enabled": cfg.netEnabled = Int(value) ?? cfg.netEnabled
             case "net_port":
                 if let port = Int(value), port >= 1024, port <= 65535 {
@@ -305,6 +320,11 @@ final class AppModel: ObservableObject {
             ptt_mods=\(config.pttHotkey.modifiersString)
             history=\(config.history)
             history_days=\(config.historyDays)
+            post_enabled=\(config.postEnabled)
+            post_provider=\(config.postProvider)
+            post_model=\(config.postModel)
+            post_ollama_model=\(config.postOllamaModel)
+            post_timeout=\(config.postTimeout)
             net_enabled=\(config.netEnabled)
             net_port=\(config.netPort)
             net_token=\(config.netToken)
@@ -644,6 +664,9 @@ final class AppModel: ObservableObject {
         lines.append("Model present: \(fileManager.fileExists(atPath: modelURL.path))")
         lines.append("Whisper present: \(fileManager.fileExists(atPath: whisperURL.path))")
         lines.append("Insertion: \(config.paste != 0 ? "automatic" : "clipboard")")
+        let postState = config.postEnabled != 0 ? "on" : "off"
+        let ollamaModel = config.postOllamaModel.isEmpty ? "(none)" : config.postOllamaModel
+        lines.append("Post-processing: \(postState) (provider=\(config.postProvider), model=\(config.postModel), ollama_model=\(ollamaModel), timeout=\(config.postTimeout)s)")
         if let hotkeyError { lines.append("Hotkey error: \(hotkeyError)") }
         if let lastError { lines.append("Last error: \(lastError)") }
         lines.append("--- log tail ---")

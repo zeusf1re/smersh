@@ -348,6 +348,11 @@ void config_load(void) {
     g_cfg.threads = 4;
     g_cfg.history = 1;
     g_cfg.history_days = 90;
+    g_cfg.post_enabled = 0;
+    snprintf(g_cfg.post_provider, sizeof(g_cfg.post_provider), "rules");
+    snprintf(g_cfg.post_model, sizeof(g_cfg.post_model), "light");
+    g_cfg.post_ollama_model[0] = '\0';
+    g_cfg.post_timeout = 15;
     snprintf(g_cfg.ui_lang, sizeof(g_cfg.ui_lang), "system");
     g_cfg.model[0] = '\0';
     g_cfg.whisper[0] = '\0';
@@ -391,6 +396,16 @@ void config_load(void) {
                 config_set_int(value, &g_cfg.history);
             } else if (strcmp(key, "history_days") == 0) {
                 config_set_int(value, &g_cfg.history_days);
+            } else if (strcmp(key, "post_enabled") == 0) {
+                config_set_int(value, &g_cfg.post_enabled);
+            } else if (strcmp(key, "post_provider") == 0) {
+                snprintf(g_cfg.post_provider, sizeof(g_cfg.post_provider), "%s", value);
+            } else if (strcmp(key, "post_model") == 0) {
+                snprintf(g_cfg.post_model, sizeof(g_cfg.post_model), "%s", value);
+            } else if (strcmp(key, "post_ollama_model") == 0) {
+                snprintf(g_cfg.post_ollama_model, sizeof(g_cfg.post_ollama_model), "%s", value);
+            } else if (strcmp(key, "post_timeout") == 0) {
+                config_set_int(value, &g_cfg.post_timeout);
             } else if (strcmp(key, "ui_lang") == 0) {
                 snprintf(g_cfg.ui_lang, sizeof(g_cfg.ui_lang), "%s", value);
             } else if (strcmp(key, "model") == 0) {
@@ -413,6 +428,22 @@ void config_load(void) {
     }
     if (g_cfg.threads > 16) {
         g_cfg.threads = 16;
+    }
+    g_cfg.post_enabled = g_cfg.post_enabled ? 1 : 0;
+    if (strcmp(g_cfg.post_provider, "rules") != 0 &&
+        strcmp(g_cfg.post_provider, "llama") != 0 &&
+        strcmp(g_cfg.post_provider, "ollama") != 0) {
+        snprintf(g_cfg.post_provider, sizeof(g_cfg.post_provider), "rules");
+    }
+    if (strcmp(g_cfg.post_model, "light") != 0 &&
+        strcmp(g_cfg.post_model, "smart") != 0) {
+        snprintf(g_cfg.post_model, sizeof(g_cfg.post_model), "light");
+    }
+    if (g_cfg.post_timeout < 1) {
+        g_cfg.post_timeout = 1;
+    }
+    if (g_cfg.post_timeout > 120) {
+        g_cfg.post_timeout = 120;
     }
 
     const char *env_lang = getenv("SMERSH_LANG");

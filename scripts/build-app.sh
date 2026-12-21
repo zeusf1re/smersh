@@ -47,6 +47,12 @@ $CC $CFLAGS \
     "$ROOT/src/cli.c" "$ROOT/src/vocab.c" \
     -o "$BUILD/smersh-cli"
 
+echo "build: compiling LLM post-processing helper"
+# shellcheck disable=SC2086
+$CC $CFLAGS \
+    "$ROOT/src/llm_main.c" "$ROOT/src/postprocess.c" \
+    -o "$BUILD/smersh-llm"
+
 echo "build: compiling SwiftUI app"
 # shellcheck disable=SC2086
 $SWIFTC -O -parse-as-library -target arm64-apple-macosx27.0 -sdk "$SDK" \
@@ -78,6 +84,7 @@ install -m 755 "$BUILD/smersh-daemon" "$APP/Contents/Helpers/smersh-daemon"
 install -m 755 "$BUILD/smersh-rec" "$APP/Contents/Helpers/smersh-rec"
 install -m 755 "$BUILD/smersh-pb" "$APP/Contents/Helpers/smersh-pb"
 install -m 755 "$BUILD/smersh-cli" "$APP/Contents/Helpers/smersh-cli"
+install -m 755 "$BUILD/smersh-llm" "$APP/Contents/Helpers/smersh-llm"
 
 if [ -x "$VENDOR/whisper-cli" ]; then
     install -m 755 "$VENDOR/whisper-cli" "$APP/Contents/Helpers/whisper-cli"
@@ -163,6 +170,7 @@ check_binary() {
 }
 for bin in "$APP/Contents/MacOS/Smersh" "$APP/Contents/Helpers/smersh-daemon" \
            "$APP/Contents/Helpers/smersh-rec" "$APP/Contents/Helpers/smersh-pb" \
+           "$APP/Contents/Helpers/smersh-llm" \
            "$APP/Contents/Helpers/whisper-cli" "$APP/Contents/Helpers/"*.so \
            "$APP/Contents/Frameworks/"*.dylib; do
     [ -f "$bin" ] && check_binary "$bin"
@@ -176,7 +184,8 @@ echo "build: signing (ad-hoc)"
 for f in "$APP/Contents/Frameworks/"*.dylib "$APP/Contents/Helpers/"*.so \
          "$APP/Contents/Helpers/whisper-cli" \
          "$APP/Contents/Helpers/smersh-daemon" "$APP/Contents/Helpers/smersh-rec" \
-         "$APP/Contents/Helpers/smersh-pb" "$APP/Contents/MacOS/Smersh"; do
+         "$APP/Contents/Helpers/smersh-pb" "$APP/Contents/Helpers/smersh-llm" \
+         "$APP/Contents/MacOS/Smersh"; do
     [ -f "$f" ] || continue
     codesign --force --sign - --timestamp=none "$f" >/dev/null 2>&1
 done

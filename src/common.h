@@ -26,6 +26,11 @@ typedef struct {
     int threads;
     int history;
     int history_days;
+    int post_enabled;
+    char post_provider[16];
+    char post_model[16];
+    char post_ollama_model[128];
+    int post_timeout;
     char ui_lang[16];
     char model[SMERSH_PATH_MAX];
     char whisper[SMERSH_PATH_MAX];
