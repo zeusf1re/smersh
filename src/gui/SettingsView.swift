@@ -346,6 +346,10 @@ struct SettingsView: View {
             }
         }
         .onAppear {
+            if let marker = ProcessInfo.processInfo.environment["SMERSH_TEST_SETTINGS_OPENED_FILE"],
+               !marker.isEmpty {
+                FileManager.default.createFile(atPath: marker, contents: nil)
+            }
             model.requestMicrophoneIfNeeded()
             llmModels.refresh()
             if OllamaSettingsPolicy.shouldInspect(enabled: model.config.postEnabled != 0,

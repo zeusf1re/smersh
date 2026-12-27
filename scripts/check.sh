@@ -10,7 +10,6 @@ DAEMON="$APP/Contents/Helpers/smersh-daemon"
 WHISPER="$APP/Contents/Helpers/whisper-cli"
 LLAMA="$APP/Contents/Helpers/llama-completion"
 MODEL="$APP/Contents/Resources/models/ggml-large-v3-turbo-q5_0.bin"
-STATUS="$HOME/.local/state/smersh/status.json"
 IDLE_WAIT="${IDLE_WAIT:-30}"
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/smersh-check.XXXXXX")"
 GUI_PID=""
@@ -53,6 +52,14 @@ wait_for_pid() {
         n=$((n + 1))
     done
     return 1
+}
+
+wait_for_other_smersh_exit() {
+    local n=0
+    while pgrep -f '/Smersh\.app/Contents/' >/dev/null 2>&1 && [ "$n" -lt 40 ]; do
+        sleep 0.25
+        n=$((n + 1))
+    done
 }
 
 echo "== bundle =="
@@ -221,14 +228,47 @@ else
     bad "text rewrite tests failed"
 fi
 
+echo "== memory soak =="
+# The memory soak itself refuses to run while another Smersh GUI/daemon/helper
+# copy is alive, so stop any copies first (same isolation as the idle check)
+# and wait (bounded, up to ~10 s) for them to disappear instead of a fixed sleep.
+pkill -f '/Smersh\.app/Contents/' >/dev/null 2>&1 || true
+wait_for_other_smersh_exit
+if bash "$ROOT/scripts/test-memory.sh"; then
+    ok "memory soak tests passed"
+else
+    bad "memory soak tests failed"
+fi
+
 echo "== idle process =="
 pkill -f "^${GUI}( |$)" >/dev/null 2>&1 || true
 pkill -f "^${DAEMON}( |$)" >/dev/null 2>&1 || true
 pkill -f '/Smersh\.app/Contents/' >/dev/null 2>&1 || true
-sleep 1
+wait_for_other_smersh_exit
+# Run the idle check in an isolated temporary HOME/config so it never touches
+# the user's real config, log, status or history.
+IDLE_HOME="$TMP/idle/home"
+IDLE_TMP="$TMP/idle/tmp"
+mkdir -p "$IDLE_HOME/.config/smersh" "$IDLE_TMP"
+cat > "$IDLE_HOME/.config/smersh/config" <<'EOF'
+update_check=0
+net_enabled=0
+post_enabled=0
+history=0
+sounds=0
+EOF
+STATUS="$IDLE_HOME/.local/state/smersh/status.json"
 # Launch the built binary directly: `open` would resolve the bundle id to
 # an installed copy in /Applications and test the wrong app.
-"$GUI" --background >/dev/null 2>&1 &
+env -i \
+    PATH="$PATH" \
+    HOME="$IDLE_HOME" \
+    CFFIXED_USER_HOME="$IDLE_HOME" \
+    TMPDIR="$IDLE_TMP" \
+    USER="$(id -un)" \
+    LOGNAME="$(id -un)" \
+    LANG="${LANG:-en_US.UTF-8}" \
+    "$GUI" --background >/dev/null 2>&1 &
 GUI_JOB=$!
 disown "$GUI_JOB" 2>/dev/null || true
 if GUI_PID="$(wait_for_pid "$GUI")"; then

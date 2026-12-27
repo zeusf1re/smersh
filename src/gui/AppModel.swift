@@ -495,7 +495,9 @@ final class AppModel: ObservableObject {
             if let pid = daemonPid, Darwin.kill(pid, 0) != 0 {
                 daemonPid = nil
                 daemonProcess = nil
-                state = .stopped
+                if state != .stopped {
+                    state = .stopped
+                }
             }
             return
         }
@@ -503,21 +505,29 @@ final class AppModel: ObservableObject {
             if daemonPid != status.pid {
                 daemonPid = status.pid
             }
-            if let newState = DaemonState(rawValue: status.state) {
+            if let newState = DaemonState(rawValue: status.state), state != newState {
                 state = newState
             }
         } else if daemonPid == status.pid || daemonPid == nil {
             daemonPid = nil
             daemonProcess = nil
-            state = .stopped
+            if state != .stopped {
+                state = .stopped
+            }
         }
     }
 
     // MARK: - Permissions
 
     func refreshPermissions() {
-        micAuthorization = AVCaptureDevice.authorizationStatus(for: .audio)
-        axTrusted = AXIsProcessTrusted()
+        let mic = AVCaptureDevice.authorizationStatus(for: .audio)
+        if micAuthorization != mic {
+            micAuthorization = mic
+        }
+        let trusted = AXIsProcessTrusted()
+        if axTrusted != trusted {
+            axTrusted = trusted
+        }
     }
 
     func requestMicrophone() {
@@ -653,6 +663,9 @@ final class AppModel: ObservableObject {
     }
 
     func requestMicrophoneIfNeeded() {
+        if ProcessInfo.processInfo.environment["SMERSH_TEST_SKIP_MIC_PROMPT"] == "1" {
+            return
+        }
         if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
             requestMicrophone()
         }
