@@ -158,10 +158,10 @@
 
 | Роль | Агент | Модель | Доступ |
 |---|---|---|---|
-| TeamLid (lead-сессия) | текущая сессия | flash / max | всё |
+| TeamLid (lead-сессия) | текущая сессия | kimi-k3.1-pro / max | всё |
 | Разведка кода | builtin `scout` | flash / high | read-only + bash |
 | Исследование доков/API | `mac-researcher` | flash / high | read-only + bash/curl |
-| Архитектура, спорные решения | builtin `oracle` | flash / max | read-only |
+| Архитектура, спорные решения | builtin `oracle` | kimi-k3.1-pro / max | read-only |
 | Единственный исполнитель | `mac-worker` | flash / high | read/grep/find/ls/bash/edit/write |
 | Ревью (фокус A: корректность/edge cases) | `mac-reviewer` | v4-pro / max | read-only + bash |
 | Ревью (фокус B: UX/приватность/ресурсы/тесты) | `mac-reviewer-flash` | flash / max | read-only + bash |
