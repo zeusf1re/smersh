@@ -137,7 +137,7 @@ final class AppModel: ObservableObject {
     var axStatusText: String { axTrusted ? t("Разрешён") : t("Не выдан") }
 
     var version: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.3.0"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.5.0"
     }
 
     // MARK: - Hotkeys

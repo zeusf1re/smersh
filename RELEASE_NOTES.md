@@ -1,3 +1,66 @@
+# Smersh 1.5.0
+
+This release adds optional, fully local LLM post-processing on macOS and fixes
+a GUI memory growth that appeared when the Settings window stayed open. All
+recognition, post-processing, and model management remain on-device.
+
+## Highlights
+
+- **Optional local post-processing (off by default).** Enable *Settings →
+  Post-processing → Improve text after recognition* to clean fillers and fix
+  basic punctuation after whisper recognition. Providers:
+  - *Rules (no model)* — deterministic offline RU/EN cleanup, always available.
+  - *Local model* — bundled llama.cpp `b13578` one-shot helper with Qwen3.5
+    GGUF presets: Light (2B, ~1.3 GB) and Smart (9B, ~5.7 GB, with an 8 GB
+    RAM warning). Models are downloaded only from the model manager, with
+    progress, cancel, delete, free-space check, streaming SHA-256
+    verification, and backup exclusion. They live in
+    `~/.local/share/smersh/models/llm/`.
+  - *Ollama* — local loopback only (`127.0.0.1:11434`), lists installed models,
+    and never pulls or deletes them.
+- **Model manager.** *Settings → Post-processing → Manage models…* shows
+  download progress, verification, and installed state for Light and Smart
+  models; no model is downloaded automatically.
+- **Rewrite selection in the palette.** The selection palette gains action 7,
+  *Rewrite selection*. It uses the same provider, model, and rule-based
+  fallback when post-processing is enabled, shows a non-activating progress
+  HUD with Cancel/Esc, and falls back to the clipboard with a localized alert
+  if the target app or selection changes. It is always listed; when
+  post-processing is off it shows an alert and leaves the selection unchanged.
+- **Memory fix.** Smersh no longer republishes unchanged daemon state and
+  permission values every 0.3 s, eliminating the GUI memory growth observed
+  while the Settings window stayed open. The daemon remains small and idle
+  helpers exit cleanly.
+
+## Also changed
+
+- Dictation fallback semantics are explicit: helper provider failures fall
+  back to rule-based cleanup inside the helper; a missing or failed helper
+  keeps the pre-processing transcript. The daemon enforces `post_timeout`
+  with no extra grace; the palette rewrite adds one second.
+- New post-processing configuration keys (`post_enabled`, `post_provider`,
+  `post_model`, `post_ollama_model`, `post_timeout`) with off-by-default
+  behavior; existing configs remain valid.
+- Added deterministic memory soak coverage to `make check`: an isolated GUI
+  Settings-window soak and a 40-cycle daemon soak that do not touch real user
+  config, history, or models.
+- Post-processing applies to dictation and palette rewrite only; `smersh-cli
+  transcribe`, in-app file transcription, and the Wi-Fi `/v1/transcribe`
+  endpoint are unchanged.
+
+## Installation
+
+1. Download `Smersh-1.5.0.dmg` from the assets below (recommended).
+   `Smersh-1.5.0.zip` is an alternative.
+2. Open the DMG, drag `Smersh.app` to Applications, and eject the image.
+3. If Gatekeeper blocks the ad-hoc signed build, right-click the app and
+   choose Open, or run:
+
+       xattr -dr com.apple.quarantine /Applications/Smersh.app
+
+4. Grant Microphone access. For automatic paste and selection actions, open
+   Settings and press *Request* next to Accessibility to add the fresh build.
+
 # Smersh 1.3.0
 
 This release turns Smersh into a daily-driver dictation and transcription
